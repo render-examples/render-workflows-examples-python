@@ -21,6 +21,7 @@ import os
 import pathlib
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Literal
 
@@ -43,6 +44,10 @@ POLL_SECONDS = int(os.getenv("BATCH_POLL_SECONDS", "60"))
 
 # The CSV that ships with this example. Pass a csv_url to enrich your own.
 BUNDLED_CSV = pathlib.Path(__file__).parent / "companies.csv"
+
+# Largest CSV load_rows will download. A bigger file is reported as an error
+# instead of being read into memory.
+MAX_CSV_BYTES = 5 * 1024 * 1024
 
 # OpenAI errors that mean the request itself is wrong: bad key, unknown model,
 # invalid input. A retry can't fix them, so tasks return them as results.
@@ -109,6 +114,19 @@ ENRICHMENT_SCHEMA = {
 # ============================================================================
 
 
+def check_http_url(url: str) -> None:
+    if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
+        raise ValueError(f"only http and https URLs are allowed: {url}")
+
+
+class HttpOnlyRedirects(urllib.request.HTTPRedirectHandler):
+    """Follow redirects only to http and https URLs."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        check_http_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def load_rows(csv_url: str | None) -> list[dict]:
     """Read the CSV from a URL, or the bundled companies.csv if none is given.
 
@@ -116,8 +134,16 @@ def load_rows(csv_url: str | None) -> list[dict]:
     matter how big the CSV is (a run's arguments are capped at 4 MB).
     """
     if csv_url:
-        with urllib.request.urlopen(csv_url, timeout=30) as resp:
-            text = resp.read().decode("utf-8")
+        # urllib also opens file:// and ftp:// URLs, which would let a caller
+        # read files from the task's machine. Allow only http and https, here
+        # and on every redirect.
+        check_http_url(csv_url)
+        opener = urllib.request.build_opener(HttpOnlyRedirects)
+        with opener.open(csv_url, timeout=30) as resp:
+            data = resp.read(MAX_CSV_BYTES + 1)
+        if len(data) > MAX_CSV_BYTES:
+            raise ValueError(f"the CSV is larger than {MAX_CSV_BYTES} bytes")
+        text = data.decode("utf-8")
     else:
         text = BUNDLED_CSV.read_text(encoding="utf-8")
     return list(csv.DictReader(io.StringIO(text)))
@@ -225,7 +251,7 @@ def submit_batch(ctx: TaskContext, csv_url: str | None = None) -> dict:
 
     try:
         rows, invalid = split_rows(load_rows(csv_url))
-    except (urllib.error.URLError, UnicodeDecodeError, csv.Error) as e:
+    except (urllib.error.URLError, ValueError, csv.Error) as e:
         return {"error": f"Could not read the CSV: {e}"}
     if not rows:
         return {"error": "No valid rows to enrich", "invalid": invalid}
@@ -320,7 +346,7 @@ def collect_results(ctx: TaskContext, batch_id: str, csv_url: str | None = None)
         batch = client.batches.retrieve(batch_id)
         output = client.files.content(batch.output_file_id).text if batch.output_file_id else ""
         errors = client.files.content(batch.error_file_id).text if batch.error_file_id else ""
-    except (urllib.error.URLError, UnicodeDecodeError, csv.Error) as e:
+    except (urllib.error.URLError, ValueError, csv.Error) as e:
         return {"batch_id": batch_id, "error": f"Could not read the CSV: {e}"}
     except APIStatusError as e:
         if e.status_code in PERMANENT_ERROR_STATUSES:
