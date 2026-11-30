@@ -29,6 +29,7 @@ Render Workflows support both Python and TypeScript. This repo contains Python e
 | [**Web Service API**](./web-service-api/) | The smallest correct web service in front of a workflow | Start a task from an API and return 202, idempotency keys, read status and result by run ID, 400 for bad input | `fastapi`, `uvicorn` |
 | [**Idempotent Side Effects**](./idempotent-side-effects/) | Retry an LLM call without repeating a refund credit | Separate tasks for the model call and the side effect, idempotency keys from business input, `ON CONFLICT DO NOTHING`, an injected failure to watch the retry | `openai`, `psycopg` |
 | [**Order Saga**](./order-saga/) | Checkout that refunds and releases stock when a later step fails | Flows with checkpointed steps, replay after a crash, compensating steps, idempotency keys | None |
+| [**Browser Screenshots**](./browser-screenshots/) | Check many web pages with headless Chromium | Playwright on the native runtime, fan-out with a concurrency cap, retries per URL, small outputs | `playwright` |
 
 ### 1. Hello World
 
@@ -187,3 +188,14 @@ A checkout built as a flow: reserve inventory, charge the payment, create the sh
 The payment and shipping services are in-process fakes, so it runs with no accounts or keys.
 
 [View Order Saga Example →](./order-saga/)
+
+### 14. Browser Screenshots
+
+Check many web pages with headless Chromium: one task run per URL records the status code, title, load time, console errors and broken images, and takes a screenshot.
+
+- Playwright's headless Chromium installed at build time into the project, no Docker image
+- One task run per URL, with a concurrency cap in code (Render has no per-task cap)
+- Retries per URL for timeouts and 5xx; bad URLs and unknown hosts come back as results
+- Small outputs back (a 320 px JPEG thumbnail per page); shows where a real app would upload full screenshots to object storage
+
+[View Browser Screenshots Example →](./browser-screenshots/)
