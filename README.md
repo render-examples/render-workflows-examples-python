@@ -38,6 +38,7 @@ Render Workflows support both Python and TypeScript. This repo contains Python e
 | [**Postgres Backfill**](./postgres-backfill/) | Fill a new column across a large Postgres table, resumably | Flows with one checkpointed step per chunk, per-step retries, idempotent keyset writes, resume after a failed run | `psycopg` |
 | [**PDF Extraction**](./pdf-extraction/) | Extract invoice fields from text-layer PDFs with an LLM | Structured Outputs with page numbers, bounded re-prompts, exceptions for review, idempotency keys, Postgres upsert | `openai`, `pypdf`, `psycopg` |
 | [**Pi coding agent**](./pi-agent/) | Coding agent that fixes a support ticket in a cloned repo | TypeScript only: Pi's SDK has no Python package. Points to the TypeScript example | None |
+| [**Claude Agent SDK**](./claude-agent-sdk/) | Support-ticket triage agent with custom tools | Agent SDK inside a task, in-process MCP tools, structured output, fan-out per ticket, retry only the model task | `claude-agent-sdk` |
 
 ### 1. Hello World
 
@@ -297,3 +298,17 @@ Run the Pi coding agent inside a workflow task: clone a repository, fix the bug 
 Pi's SDK runs in Node.js and has no Python package, so this example lives in the TypeScript examples repository. The folder here points to it.
 
 [View Pi coding agent Example →](./pi-agent/)
+
+### 23. Claude Agent SDK
+
+Run an agent built with the Claude Agent SDK as a workflow task: a support-ticket triage agent that checks orders and accounts with custom tools and returns a structured resolution.
+
+- Agent SDK agent with custom tools from an in-process MCP server, running inside one task run
+- Structured output returned as JSON-safe task results
+- A temporary working directory per run, and no built-in tools
+- One task run per ticket with `ctx.run` and `asyncio.gather`
+- Errors a retry can't fix returned as results instead of raised
+
+The SDK runs the agent loop inside a single task. Compare with OpenAI Agent, where every model call and tool call is its own task.
+
+[View Claude Agent SDK Example →](./claude-agent-sdk/)
