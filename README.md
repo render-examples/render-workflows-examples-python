@@ -36,6 +36,7 @@ Render Workflows support both Python and TypeScript. This repo contains Python e
 | [**Product Image Import**](./product-image-import/) | Bulk-import product images from URLs | Fan-out per image with a concurrency cap, Pillow variants (WebP/AVIF) and blurhash, vision-model alt text with structured output, failed rows instead of a failed batch | `pillow`, `blurhash`, `openai` |
 | [**ffmpeg Transcode**](./ffmpeg-transcode/) | Video to HLS renditions and thumbnails | ffmpeg from the native runtime, per-task compute plan (`4c-16g`), long timeouts, retry only the transcode task | None |
 | [**Postgres Backfill**](./postgres-backfill/) | Fill a new column across a large Postgres table, resumably | Flows with one checkpointed step per chunk, per-step retries, idempotent keyset writes, resume after a failed run | `psycopg` |
+| [**PDF Extraction**](./pdf-extraction/) | Extract invoice fields from text-layer PDFs with an LLM | Structured Outputs with page numbers, bounded re-prompts, exceptions for review, idempotency keys, Postgres upsert | `openai`, `pypdf`, `psycopg` |
 
 ### 1. Hello World
 
@@ -275,3 +276,15 @@ Fill a new column across a large Postgres table in keyset chunks, as a flow wher
 - Progress in a Postgres table, and resuming a run that stopped partway from its last committed chunk
 
 [View Postgres Backfill Example →](./postgres-backfill/)
+
+### 21. PDF Extraction
+
+Extract structured invoice fields from text-layer PDFs with an LLM inside a task, and save the results to Postgres.
+
+- Text layer read page by page with `pypdf`, from a URL or a bundled file
+- OpenAI Structured Outputs where every field carries the page it came from
+- Bounded re-prompts inside the task when the answer fails validation
+- Missing required fields and totals that don't add up returned as exceptions for review
+- A client that starts one run per document with an idempotency key and upserts each result into Postgres
+
+[View PDF Extraction Example →](./pdf-extraction/)
