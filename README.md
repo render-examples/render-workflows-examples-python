@@ -25,6 +25,7 @@ Render Workflows support both Python and TypeScript. This repo contains Python e
 | [**OpenAI Agents SDK**](./openai-agents-sdk/) | Support-ticket triage agent with handoffs | Agents SDK inside a task, fan-out per ticket, typed results, retry only the model task | `openai-agents` |
 | [**Sandbox Fan-out**](./sandbox-fanout/) | Run untrusted jobs in parallel, one Render Sandbox per job | Sandboxes from a task, deny-all networking, retry in a new sandbox, capped fan-out, cleanup in `finally` | None (`render` only) |
 | [**Batch OCR**](./batch-ocr/) | OCR over many scanned PDFs with Tesseract and Poppler | Docker-based workflow service, per-task compute plans, fan-out in chunks, error classification | `httpx`, Tesseract, Poppler |
+| [**Voice Pipeline**](./voice-pipeline/) | Answer a recorded voice message with STT, an LLM and TTS | One task per step, chaining with `ctx.run`, audio passed as base64 under the 4 MB argument cap, retry each step and not the orchestrator | `openai` |
 
 ### 1. Hello World
 
@@ -137,3 +138,14 @@ Read the text out of many scanned PDFs, one task run per document, on a workflow
 - Bad input returned as a failed result, killed processes and network errors raised so Render retries them
 
 [View Batch OCR Example →](./batch-ocr/)
+
+### 10. Voice Pipeline
+
+Answer a recorded voice message: speech-to-text, a support agent's reply, and text-to-speech, each running as its own task.
+
+- One task per step (`transcribe`, `reply`, `synthesize`), chained by an orchestrator with `ctx.run`
+- Audio passed between tasks as base64, sized to stay under the 4 MB argument cap
+- Each step retries on its own; the orchestrator doesn't retry
+- A sample voice message and a client script that saves the spoken reply
+
+[View Voice Pipeline Example →](./voice-pipeline/)
