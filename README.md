@@ -35,6 +35,7 @@ Render Workflows support both Python and TypeScript. This repo contains Python e
 | [**Webhook Processing**](./webhook-processing/) | Receive GitHub webhooks and process each delivery exactly once | Signature verification, fast ack, starting tasks from a web service, dedupe by delivery ID, retries, replay | `fastapi`, `uvicorn`, `psycopg` |
 | [**Product Image Import**](./product-image-import/) | Bulk-import product images from URLs | Fan-out per image with a concurrency cap, Pillow variants (WebP/AVIF) and blurhash, vision-model alt text with structured output, failed rows instead of a failed batch | `pillow`, `blurhash`, `openai` |
 | [**ffmpeg Transcode**](./ffmpeg-transcode/) | Video to HLS renditions and thumbnails | ffmpeg from the native runtime, per-task compute plan (`4c-16g`), long timeouts, retry only the transcode task | None |
+| [**Postgres Backfill**](./postgres-backfill/) | Fill a new column across a large Postgres table, resumably | Flows with one checkpointed step per chunk, per-step retries, idempotent keyset writes, resume after a failed run | `psycopg` |
 
 ### 1. Hello World
 
@@ -263,3 +264,14 @@ Turn source videos into HLS renditions (720p, 480p, 360p) and thumbnails with ff
 - Videos in by URL, small outputs back (base64 thumbnails, rendition sizes); shows where a real app would upload to object storage
 
 [View ffmpeg Transcode Example →](./ffmpeg-transcode/)
+
+### 20. Postgres Backfill
+
+Fill a new column across a large Postgres table in keyset chunks, as a flow where every chunk is a checkpointed step.
+
+- One `ctx.step` per chunk, so finished chunks are recorded and never redone by a retry or replay
+- Per-step retries: a failed chunk retries on its own
+- Idempotent writes (`WHERE new_column IS NULL`), so a chunk that runs twice writes nothing the second time
+- Progress in a Postgres table, and resuming a run that stopped partway from its last committed chunk
+
+[View Postgres Backfill Example →](./postgres-backfill/)
