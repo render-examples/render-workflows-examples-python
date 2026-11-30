@@ -18,7 +18,7 @@ Render Workflows support both Python and TypeScript. This repo contains Python e
 |---------|----------|--------------|-------------------|
 | [**Hello World**](./hello-world/) | Learn workflow basics with simple number processing | Task definition, subtask calling with `ctx.run`, basic orchestration | None |
 | [**ETL Job**](./etl-job/) | Process CSV data with validation and statistics | Subtasks, sequential processing, batch operations, data validation | None |
-| [**OpenAI Agent**](./openai-agent/) | AI customer support agent with tool calling | Tool calling, nested subtasks (3 levels deep), stateful workflows, dynamic orchestration | `openai` |
+| [**OpenAI Agent Loop**](./openai-agent/) | Customer support agent whose loop runs as workflow tasks | Tool calling, nested subtasks (3 levels deep), stateful workflows, dynamic orchestration | `openai` |
 | [**File Processing**](./file-processing/) | Batch process multiple file formats in parallel | Parallel execution with `asyncio.gather()`, multi-format handling, aggregation | None |
 | [**Data Pipeline**](./data-pipeline/) | Multi-source customer analytics pipeline | Parallel extraction, data enrichment, combining parallel + sequential patterns | `httpx` |
 | [**File Analyzer**](./file-analyzer/) | API service calling workflow tasks for file analysis | Client SDK + Task SDK, workflow slugs, service separation, FastAPI integration | `fastapi`, `uvicorn` |
@@ -36,6 +36,9 @@ Render Workflows support both Python and TypeScript. This repo contains Python e
 | [**Product Image Import**](./product-image-import/) | Bulk-import product images from URLs | Fan-out per image with a concurrency cap, Pillow variants (WebP/AVIF) and blurhash, vision-model alt text with structured output, failed rows instead of a failed batch | `pillow`, `blurhash`, `openai` |
 | [**ffmpeg Transcode**](./ffmpeg-transcode/) | Video to HLS renditions and thumbnails | ffmpeg from the native runtime, per-task compute plan (`4c-16g`), long timeouts, retry only the transcode task | None |
 | [**Postgres Backfill**](./postgres-backfill/) | Fill a new column across a large Postgres table, resumably | Flows with one checkpointed step per chunk, per-step retries, idempotent keyset writes, resume after a failed run | `psycopg` |
+| [**PDF Extraction**](./pdf-extraction/) | Extract invoice fields from text-layer PDFs with an LLM | Structured Outputs with page numbers, bounded re-prompts, exceptions for review, idempotency keys, Postgres upsert | `openai`, `pypdf`, `psycopg` |
+| [**Pi coding agent**](./pi-agent/) | Coding agent that fixes a support ticket in a cloned repo | TypeScript only: Pi's SDK has no Python package. Points to the TypeScript example | None |
+| [**Claude Agent SDK**](./claude-agent-sdk/) | Support-ticket triage agent with custom tools | Agent SDK inside a task, in-process MCP tools, structured output, fan-out per ticket, retry only the model task | `claude-agent-sdk` |
 | [**AI Chat Turns**](./ai-chat-turns/) | Chat app where each turn is a workflow task | Start a task from a web service, one turn per conversation, idempotency keys, finishing turns after a restart | `openai-agents`, `fastapi`, `psycopg` |
 
 ### 1. Hello World
@@ -64,17 +67,17 @@ Complete Extract, Transform, Load pipeline — process customer data from CSV fi
 
 [View ETL Job Example →](./etl-job/)
 
-### 3. OpenAI Agent
+### 3. OpenAI Agent Loop
 
 Intelligent conversational agent — a customer support bot that can answer questions, look up orders, and process refunds.
 
 - Multi-turn conversations with context
 - Dynamic tool/function calling
 - Stateful workflow management
-- Integration with OpenAI GPT-4
+- Integration with the OpenAI Responses API (model set by `OPENAI_MODEL`)
 - Extensible tool framework
 
-[View OpenAI Agent Example →](./openai-agent/)
+[View OpenAI Agent Loop Example →](./openai-agent/)
 
 ### 4. File Processing
 
@@ -277,7 +280,41 @@ Fill a new column across a large Postgres table in keyset chunks, as a flow wher
 
 [View Postgres Backfill Example →](./postgres-backfill/)
 
-### 21. AI Chat Turns
+### 21. PDF Extraction
+
+Extract structured invoice fields from text-layer PDFs with an LLM inside a task, and save the results to Postgres.
+
+- Text layer read page by page with `pypdf`, from a URL or a bundled file
+- OpenAI Structured Outputs where every field carries the page it came from
+- Bounded re-prompts inside the task when the answer fails validation
+- Missing required fields and totals that don't add up returned as exceptions for review
+- A client that starts one run per document with an idempotency key and upserts each result into Postgres
+
+[View PDF Extraction Example →](./pdf-extraction/)
+
+### 22. Pi coding agent (TypeScript only)
+
+Run the Pi coding agent inside a workflow task: clone a repository, fix the bug behind a support ticket, and return the change as a patch or a pushed branch.
+
+Pi's SDK runs in Node.js and has no Python package, so this example lives in the TypeScript examples repository. The folder here points to it.
+
+[View Pi coding agent Example →](./pi-agent/)
+
+### 23. Claude Agent SDK
+
+Run an agent built with the Claude Agent SDK as a workflow task: a support-ticket triage agent that checks orders and accounts with custom tools and returns a structured resolution.
+
+- Agent SDK agent with custom tools from an in-process MCP server, running inside one task run
+- Structured output returned as JSON-safe task results
+- A temporary working directory per run, and no built-in tools
+- One task run per ticket with `ctx.run` and `asyncio.gather`
+- Errors a retry can't fix returned as results instead of raised
+
+The SDK runs the agent loop inside a single task. Compare with OpenAI Agent, where every model call and tool call is its own task.
+
+[View Claude Agent SDK Example →](./claude-agent-sdk/)
+
+### 24. AI Chat Turns
 
 A chat app where each turn of a conversation runs as a workflow task: a FastAPI service stores messages in Postgres, a task writes each reply, and the API learns when the reply is ready.
 
