@@ -34,6 +34,7 @@ Render Workflows support both Python and TypeScript. This repo contains Python e
 | [**Content Moderation**](./content-moderation/) | Moderate user posts (text and images): approve, flag for review, or reject | Fan-out per post with a concurrency cap, retries on the API calls only, policy decisions and permanent errors returned as results | `openai`, `httpx2` |
 | [**Webhook Processing**](./webhook-processing/) | Receive GitHub webhooks and process each delivery exactly once | Signature verification, fast ack, starting tasks from a web service, dedupe by delivery ID, retries, replay | `fastapi`, `uvicorn`, `psycopg` |
 | [**Product Image Import**](./product-image-import/) | Bulk-import product images from URLs | Fan-out per image with a concurrency cap, Pillow variants (WebP/AVIF) and blurhash, vision-model alt text with structured output, failed rows instead of a failed batch | `pillow`, `blurhash`, `openai` |
+| [**ffmpeg Transcode**](./ffmpeg-transcode/) | Video to HLS renditions and thumbnails | ffmpeg from the native runtime, per-task compute plan (`4c-16g`), long timeouts, retry only the transcode task | None |
 
 ### 1. Hello World
 
@@ -251,3 +252,14 @@ Import product images from a list of URLs: resized JPEG, WebP and AVIF variants,
 - Small outputs only (variant sizes, blurhash, a tiny thumbnail); shows where a real app would upload variants to object storage
 
 [View Product Image Import Example →](./product-image-import/)
+
+### 19. ffmpeg Transcode
+
+Turn source videos into HLS renditions (720p, 480p, 360p) and thumbnails with ffmpeg, one task run per video.
+
+- ffmpeg and ffprobe from Render's native runtime, no Docker image
+- The transcode task on `4c-16g` with a 3-hour timeout; the fan-out task on `flex`
+- Retries on the transcode task only, none on the fan-out
+- Videos in by URL, small outputs back (base64 thumbnails, rendition sizes); shows where a real app would upload to object storage
+
+[View ffmpeg Transcode Example →](./ffmpeg-transcode/)
