@@ -85,12 +85,14 @@ Sending the same `client_message_id` again returns the stored message instead of
 
 The [Blueprint](render.yaml) creates the chat API, workflow, and Postgres database and connects both services to the database. The example API accepts messages without authentication. Use a test workspace and sample messages.
 
-1. Fork this repository. In the Render Dashboard, select **New > Blueprint** and connect your fork.
-2. Set **Blueprint Path** to `ai-chat-turns/render.yaml`.
-3. Enter `OPENAI_API_KEY` for the workflow and `RENDER_API_KEY` for the API. The Render key needs **Workflows: Read** and **Run workflow tasks: Run** permissions.
-4. Review the resources and select **Deploy Blueprint**.
+Fork this repository. You can deploy the Blueprint from the CLI or Dashboard.
 
-If you used `render workflows init` and your project is at the repository root, remove both `rootDir` entries from the Blueprint before pushing your code. Use the default Blueprint path, `render.yaml`.
+- **CLI** (early access, v2.35.0 or later). Replace `YOUR_FORK_URL` with your fork's Git URL and run `render ea blueprints create --repo YOUR_FORK_URL --path ai-chat-turns/render.yaml`. Review the plan, fill in the [secret values](https://render.com/docs/infrastructure-as-code#providing-secret-values), and run the approval command in the output.
+- **Dashboard**. Select **New > Blueprint**, connect your fork, and set **Blueprint Path** to `ai-chat-turns/render.yaml`. Enter the keys, review the three resources, and select **Deploy Blueprint**.
+
+Supply `OPENAI_API_KEY` for the workflow and `RENDER_API_KEY` for the web service. The Render key needs **Workflows: Read** and **Run workflow tasks: Run** permissions.
+
+If you used `render workflows init` and your project is at the repository root, remove both `rootDir` entries from the Blueprint before pushing your code. Omit `--path` in the CLI or leave **Blueprint Path** at its default in the Dashboard.
 
 Once the API is live, run the chat client against it:
 

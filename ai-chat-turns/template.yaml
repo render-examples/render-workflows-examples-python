@@ -31,5 +31,5 @@ nextSteps:
   - label: Deploy to Render
     hint: |
       If this project is the repository root, remove both rootDir entries from render.yaml.
-      Push the project to your repository. In the Render Dashboard, select New > Blueprint and connect the repository.
-      Enter OPENAI_API_KEY and RENDER_API_KEY when prompted, then deploy. See the README for the required key permissions.
+      Push the project to your repository, then deploy the Blueprint with the Render CLI or Dashboard.
+      See the README for both paths and the required API keys.
