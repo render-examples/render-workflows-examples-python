@@ -30,7 +30,6 @@ nextSteps:
     hint: Opens a conversation from a sample support ticket and sends a follow-up.
   - label: Deploy to Render
     hint: |
-      Push this code to a Git repository, then create three resources in the Render Dashboard:
-      • A Postgres database.
-      • A workflow service. Build command: {{renderBuildCommand}}. Start command: {{renderStartCommand}}. Environment: DATABASE_URL (the database's internal URL), OPENAI_API_KEY.
-      • A web service. Same build command. Start command: uvicorn api:app --host 0.0.0.0 --port $PORT. Environment: DATABASE_URL, RENDER_API_KEY, WORKFLOW_SLUG (the workflow service's slug).
+      If this project is the repository root, remove both rootDir entries from render.yaml.
+      Push the project to your repository. In the Render Dashboard, select New > Blueprint and connect the repository.
+      Enter OPENAI_API_KEY and RENDER_API_KEY when prompted, then deploy. See the README for the required key permissions.

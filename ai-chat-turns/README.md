@@ -83,31 +83,16 @@ Sending the same `client_message_id` again returns the stored message instead of
 
 ## Deploy to Render
 
-Create three resources in the Render Dashboard, all in the same region:
+The [Blueprint](render.yaml) creates the chat API, workflow, and Postgres database and connects both services to the database. The example API accepts messages without authentication. Use a test workspace and sample messages.
 
-1. **Postgres**: **New > Postgres**. Copy its **Internal Database URL**.
-2. **Workflow service**: **New > Workflow**, connected to your repository.
+1. Fork this repository. In the Render Dashboard, select **New > Blueprint** and connect your fork.
+2. Set **Blueprint Path** to `ai-chat-turns/render.yaml`.
+3. Enter `OPENAI_API_KEY` for the workflow and `RENDER_API_KEY` for the API. The Render key needs **Workflows: Read** and **Run workflow tasks: Run** permissions.
+4. Review the resources and select **Deploy Blueprint**.
 
-   | Field | Value |
-   |---|---|
-   | Language | Python |
-   | Root Directory | `ai-chat-turns` (leave empty if this folder is the repository root) |
-   | Build Command | `pip install -r requirements.txt` |
-   | Start Command | `python workflow.py` |
-   | Environment variables | `DATABASE_URL` (internal URL), `OPENAI_API_KEY`, optionally `OPENAI_MODEL` |
+If you used `render workflows init` and your project is at the repository root, remove both `rootDir` entries from the Blueprint before pushing your code. Use the default Blueprint path, `render.yaml`.
 
-3. **Web service**: **New > Web Service**, same repository.
-
-   | Field | Value |
-   |---|---|
-   | Language | Python |
-   | Root Directory | `ai-chat-turns` |
-   | Build Command | `pip install -r requirements.txt` |
-   | Start Command | `uvicorn api:app --host 0.0.0.0 --port $PORT` |
-   | Health Check Path | `/healthz` |
-   | Environment variables | `DATABASE_URL` (internal URL), `RENDER_API_KEY`, `WORKFLOW_SLUG` (the workflow service's slug) |
-
-Task runs reach the database over the private network, like your other services in the same region. Then chat against the web service:
+Once the API is live, run the chat client against it:
 
 ```bash
 API_URL=https://your-web-service.onrender.com python chat.py
