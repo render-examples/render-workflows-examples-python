@@ -36,6 +36,7 @@ Render Workflows support both Python and TypeScript. This repo contains Python e
 | [**Product Image Import**](./product-image-import/) | Bulk-import product images from URLs | Fan-out per image with a concurrency cap, Pillow variants (WebP/AVIF) and blurhash, vision-model alt text with structured output, failed rows instead of a failed batch | `pillow`, `blurhash`, `openai` |
 | [**ffmpeg Transcode**](./ffmpeg-transcode/) | Video to HLS renditions and thumbnails | ffmpeg from the native runtime, per-task compute plan (`4c-16g`), long timeouts, retry only the transcode task | None |
 | [**Postgres Backfill**](./postgres-backfill/) | Fill a new column across a large Postgres table, resumably | Flows with one checkpointed step per chunk, per-step retries, idempotent keyset writes, resume after a failed run | `psycopg` |
+| [**Batch Enrichment**](./batch-enrichment/) | Enrich every row of a CSV through the OpenAI Batch API | Long wait on an external job on `flex`, idempotent submit, results joined back to rows, failed rows reported | `openai`, `pydantic` |
 
 ### 1. Hello World
 
@@ -275,3 +276,16 @@ Fill a new column across a large Postgres table in keyset chunks, as a flow wher
 - Progress in a Postgres table, and resuming a run that stopped partway from its last committed chunk
 
 [View Postgres Backfill Example →](./postgres-backfill/)
+
+### 21. Batch Enrichment
+
+Enrich every row of a CSV (industry, size bucket, one-line summary) through the OpenAI Batch API, at half the price of normal API calls, and wait for it durably on Render.
+
+- Submit, wait and collect as separate tasks with their own retry policies
+- A 24-hour wait on the `flex` plan that sleeps between status checks
+- An idempotent submit: a retry or rerun reuses the batch instead of paying twice
+- Every answer validated and joined back to its row, with failed rows reported
+
+The README compares the sleep loop with "retry until done", with numbers measured on Render.
+
+[View Batch Enrichment Example →](./batch-enrichment/)
