@@ -23,6 +23,15 @@ Render Workflows support both Python and TypeScript. This repo contains Python e
 | [**Data Pipeline**](./data-pipeline/) | Multi-source customer analytics pipeline | Parallel extraction, data enrichment, combining parallel + sequential patterns | `httpx` |
 | [**File Analyzer**](./file-analyzer/) | API service calling workflow tasks for file analysis | Client SDK + Task SDK, workflow slugs, service separation, FastAPI integration | `fastapi`, `uvicorn` |
 | [**OpenAI Agents SDK**](./openai-agents-sdk/) | Support-ticket triage agent with handoffs | Agents SDK inside a task, fan-out per ticket, typed results, retry only the model task | `openai-agents` |
+| [**Sandbox Fan-out**](./sandbox-fanout/) | Run untrusted jobs in parallel, one Render Sandbox per job | Sandboxes from a task, deny-all networking, retry in a new sandbox, capped fan-out, cleanup in `finally` | None (`render` only) |
+| [**Batch OCR**](./batch-ocr/) | OCR over many scanned PDFs with Tesseract and Poppler | Docker-based workflow service, per-task compute plans, fan-out in chunks, error classification | `httpx`, Tesseract, Poppler |
+| [**Voice Pipeline**](./voice-pipeline/) | Answer a recorded voice message with STT, an LLM and TTS | One task per step, chaining with `ctx.run`, audio passed as base64 under the 4 MB argument cap, retry each step and not the orchestrator | `openai` |
+| [**Web Service API**](./web-service-api/) | The smallest correct web service in front of a workflow | Start a task from an API and return 202, idempotency keys, read status and result by run ID, 400 for bad input | `fastapi`, `uvicorn` |
+| [**Idempotent Side Effects**](./idempotent-side-effects/) | Retry an LLM call without repeating a refund credit | Separate tasks for the model call and the side effect, idempotency keys from business input, `ON CONFLICT DO NOTHING`, an injected failure to watch the retry | `openai`, `psycopg` |
+| [**Order Saga**](./order-saga/) | Checkout that refunds and releases stock when a later step fails | Flows with checkpointed steps, replay after a crash, compensating steps, idempotency keys | None |
+| [**Browser Screenshots**](./browser-screenshots/) | Check many web pages with headless Chromium | Playwright on the native runtime, fan-out with a concurrency cap, retries per URL, small outputs | `playwright` |
+| [**Monte Carlo**](./monte-carlo/) | Price an option with tens of millions of simulated paths | Fan-out across `8c-32g` task runs, a process pool per run, reproducible seeds, map-reduce with a confidence interval | `numpy` |
+| [**Content Moderation**](./content-moderation/) | Moderate user posts (text and images): approve, flag for review, or reject | Fan-out per post with a concurrency cap, retries on the API calls only, policy decisions and permanent errors returned as results | `openai`, `httpx2` |
 | [**Webhook Processing**](./webhook-processing/) | Receive GitHub webhooks and process each delivery exactly once | Signature verification, fast ack, starting tasks from a web service, dedupe by delivery ID, retries, replay | `fastapi`, `uvicorn`, `psycopg` |
 
 ### 1. Hello World
@@ -114,7 +123,110 @@ The SDK runs the agent loop inside a single task. Compare with OpenAI Agent, whe
 
 [View OpenAI Agents SDK Example →](./openai-agents-sdk/)
 
-### 8. Webhook Processing
+### 8. Sandbox Fan-out
+
+Run untrusted code safely — a batch of jobs, each a Python script and an input CSV, runs in parallel with one Render Sandbox per job.
+
+- Create, use, and terminate sandboxes from a workflow task with the Render SDK
+- Copy a job's files into a sandbox and its result back out
+- Block all outbound network access for untrusted code
+- Raise on a nonzero exit code so Render retries the job in a new sandbox
+- Cap how many sandboxes run at once, and keep failed jobs in the batch summary
+
+[View Sandbox Fan-out Example →](./sandbox-fanout/)
+
+### 9. Batch OCR
+
+Read the text out of many scanned PDFs, one task run per document, on a workflow service that builds from a Dockerfile.
+
+- Docker-based workflow service with Tesseract and Poppler installed
+- Orchestrator on `flex`, OCR task on `2c-4g`
+- Documents passed by reference (a URL or a file name), never as bytes
+- Bad input returned as a failed result, killed processes and network errors raised so Render retries them
+
+[View Batch OCR Example →](./batch-ocr/)
+
+### 10. Voice Pipeline
+
+Answer a recorded voice message: speech-to-text, a support agent's reply, and text-to-speech, each running as its own task.
+
+- One task per step (`transcribe`, `reply`, `synthesize`), chained by an orchestrator with `ctx.run`
+- Audio passed between tasks as base64, sized to stay under the 4 MB argument cap
+- Each step retries on its own; the orchestrator doesn't retry
+- A sample voice message and a client script that saves the spoken reply
+
+[View Voice Pipeline Example →](./voice-pipeline/)
+
+### 11. Web Service API
+
+The smallest correct way to put a web service in front of a workflow: a FastAPI service starts a task and reports its status. The task builds a report from bundled data, so it needs no API keys.
+
+- `POST /jobs` starts the task with a client-supplied idempotency key and returns 202 with the run ID
+- `GET /jobs/{run_id}` returns the run's status and result, or 404
+- Bad input gets a 400 and never becomes a task run
+- No database: Render keeps results for 30 days
+
+[View Web Service API Example →](./web-service-api/)
+
+### 12. Idempotent Side Effects
+
+A refund flow that drafts its decision with OpenAI and then issues a refund credit exactly once, even when the task that issues it fails after the write and Render retries it.
+
+- The model call and the side effect are separate tasks with their own retries
+- The idempotency key comes from the account and order, not the run or attempt
+- Postgres `INSERT ... ON CONFLICT DO NOTHING` on that key, plus the same key for providers like Stripe
+- A switch that fails the credit task once, right after the write, to watch the retry skip it
+
+[View Idempotent Side Effects Example →](./idempotent-side-effects/)
+
+### 13. Order Saga
+
+A checkout built as a flow: reserve inventory, charge the payment, create the shipment, and undo the finished steps in reverse when a later one fails for good.
+
+- `@app.flow` and `ctx.step`, with each step's result checkpointed
+- A simulated crash after the charge: Render replays the flow and the finished steps aren't run again
+- Compensating steps (refund, release) that run newest first, after a declined card or a carrier outage
+- Idempotency keys on every call that changes something, and on the flow run
+
+The payment and shipping services are in-process fakes, so it runs with no accounts or keys.
+
+[View Order Saga Example →](./order-saga/)
+
+### 14. Browser Screenshots
+
+Check many web pages with headless Chromium: one task run per URL records the status code, title, load time, console errors and broken images, and takes a screenshot.
+
+- Playwright's headless Chromium installed at build time into the project, no Docker image
+- One task run per URL, with a concurrency cap in code (Render has no per-task cap)
+- Retries per URL for timeouts and 5xx; bad URLs and unknown hosts come back as results
+- Small outputs back (a 320 px JPEG thumbnail per page); shows where a real app would upload full screenshots to object storage
+
+[View Browser Screenshots Example →](./browser-screenshots/)
+
+### 15. Monte Carlo
+
+Price an Asian call option by simulating tens of millions of price paths with numpy, fanned out across 8 CPU / 32 GB task runs.
+
+- The chunk task on `8c-32g`, using all 8 CPUs through a process pool; the orchestrator on `flex`
+- Reproducible seeds per block of paths, so a fanned-out run and a single run return the same price
+- Map-reduce over task runs into a price with a 95% confidence interval and a Black-Scholes check
+- Measured on Render: 50 million paths in 198 s on one `flex` run, 13.4 s across four `8c-32g` runs
+- Safe retries on the pure, deterministic chunk task; none on the fan-out
+
+[View Monte Carlo Example →](./monte-carlo/)
+
+### 16. Content Moderation
+
+Moderate user-generated posts with the OpenAI moderation endpoint: each post runs in its own task run, a two-threshold policy approves, flags for review, or rejects it, and flagged posts get a short note for the human reviewer.
+
+- One task run per post with `ctx.run` and `asyncio.gather`, capped by a semaphore
+- Retries on the tasks that call OpenAI or download images; the fan-out task doesn't retry
+- Policy decisions and errors a retry can't fix (missing image, unknown model) returned as results
+- A conditional second step: only flagged posts get a reviewer note from a chat model
+
+[View Content Moderation Example →](./content-moderation/)
+
+### 17. Webhook Processing
 
 A GitHub webhook receiver that answers in milliseconds and leaves the work to a workflow task.
 
