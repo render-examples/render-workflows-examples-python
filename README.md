@@ -37,6 +37,7 @@ Render Workflows support both Python and TypeScript. This repo contains Python e
 | [**ffmpeg Transcode**](./ffmpeg-transcode/) | Video to HLS renditions and thumbnails | ffmpeg from the native runtime, per-task compute plan (`4c-16g`), long timeouts, retry only the transcode task | None |
 | [**Postgres Backfill**](./postgres-backfill/) | Fill a new column across a large Postgres table, resumably | Flows with one checkpointed step per chunk, per-step retries, idempotent keyset writes, resume after a failed run | `psycopg` |
 | [**PDF Extraction**](./pdf-extraction/) | Extract invoice fields from text-layer PDFs with an LLM | Structured Outputs with page numbers, bounded re-prompts, exceptions for review, idempotency keys, Postgres upsert | `openai`, `pypdf`, `psycopg` |
+| [**Pi coding agent**](./pi-agent/) | Coding agent that fixes a support ticket in a cloned repo | TypeScript only: Pi's SDK has no Python package. Points to the TypeScript example | None |
 
 ### 1. Hello World
 
@@ -288,3 +289,11 @@ Extract structured invoice fields from text-layer PDFs with an LLM inside a task
 - A client that starts one run per document with an idempotency key and upserts each result into Postgres
 
 [View PDF Extraction Example →](./pdf-extraction/)
+
+### 22. Pi coding agent (TypeScript only)
+
+Run the Pi coding agent inside a workflow task: clone a repository, fix the bug behind a support ticket, and return the change as a patch or a pushed branch.
+
+Pi's SDK runs in Node.js and has no Python package, so this example lives in the TypeScript examples repository. The folder here points to it.
+
+[View Pi coding agent Example →](./pi-agent/)
