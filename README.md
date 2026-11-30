@@ -26,6 +26,7 @@ Render Workflows support both Python and TypeScript. This repo contains Python e
 | [**Sandbox Fan-out**](./sandbox-fanout/) | Run untrusted jobs in parallel, one Render Sandbox per job | Sandboxes from a task, deny-all networking, retry in a new sandbox, capped fan-out, cleanup in `finally` | None (`render` only) |
 | [**Batch OCR**](./batch-ocr/) | OCR over many scanned PDFs with Tesseract and Poppler | Docker-based workflow service, per-task compute plans, fan-out in chunks, error classification | `httpx`, Tesseract, Poppler |
 | [**Voice Pipeline**](./voice-pipeline/) | Answer a recorded voice message with STT, an LLM and TTS | One task per step, chaining with `ctx.run`, audio passed as base64 under the 4 MB argument cap, retry each step and not the orchestrator | `openai` |
+| [**Web Service API**](./web-service-api/) | The smallest correct web service in front of a workflow | Start a task from an API and return 202, idempotency keys, read status and result by run ID, 400 for bad input | `fastapi`, `uvicorn` |
 
 ### 1. Hello World
 
@@ -149,3 +150,14 @@ Answer a recorded voice message: speech-to-text, a support agent's reply, and te
 - A sample voice message and a client script that saves the spoken reply
 
 [View Voice Pipeline Example →](./voice-pipeline/)
+
+### 11. Web Service API
+
+The smallest correct way to put a web service in front of a workflow: a FastAPI service starts a task and reports its status. The task builds a report from bundled data, so it needs no API keys.
+
+- `POST /jobs` starts the task with a client-supplied idempotency key and returns 202 with the run ID
+- `GET /jobs/{run_id}` returns the run's status and result, or 404
+- Bad input gets a 400 and never becomes a task run
+- No database: Render keeps results for 30 days
+
+[View Web Service API Example →](./web-service-api/)
