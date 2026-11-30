@@ -28,6 +28,7 @@ Render Workflows support both Python and TypeScript. This repo contains Python e
 | [**Voice Pipeline**](./voice-pipeline/) | Answer a recorded voice message with STT, an LLM and TTS | One task per step, chaining with `ctx.run`, audio passed as base64 under the 4 MB argument cap, retry each step and not the orchestrator | `openai` |
 | [**Web Service API**](./web-service-api/) | The smallest correct web service in front of a workflow | Start a task from an API and return 202, idempotency keys, read status and result by run ID, 400 for bad input | `fastapi`, `uvicorn` |
 | [**Idempotent Side Effects**](./idempotent-side-effects/) | Retry an LLM call without repeating a refund credit | Separate tasks for the model call and the side effect, idempotency keys from business input, `ON CONFLICT DO NOTHING`, an injected failure to watch the retry | `openai`, `psycopg` |
+| [**Order Saga**](./order-saga/) | Checkout that refunds and releases stock when a later step fails | Flows with checkpointed steps, replay after a crash, compensating steps, idempotency keys | None |
 
 ### 1. Hello World
 
@@ -173,3 +174,16 @@ A refund flow that drafts its decision with OpenAI and then issues a refund cred
 - A switch that fails the credit task once, right after the write, to watch the retry skip it
 
 [View Idempotent Side Effects Example →](./idempotent-side-effects/)
+
+### 13. Order Saga
+
+A checkout built as a flow: reserve inventory, charge the payment, create the shipment, and undo the finished steps in reverse when a later one fails for good.
+
+- `@app.flow` and `ctx.step`, with each step's result checkpointed
+- A simulated crash after the charge: Render replays the flow and the finished steps aren't run again
+- Compensating steps (refund, release) that run newest first, after a declined card or a carrier outage
+- Idempotency keys on every call that changes something, and on the flow run
+
+The payment and shipping services are in-process fakes, so it runs with no accounts or keys.
+
+[View Order Saga Example →](./order-saga/)
