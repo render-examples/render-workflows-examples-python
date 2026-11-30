@@ -31,6 +31,7 @@ Render Workflows support both Python and TypeScript. This repo contains Python e
 | [**Order Saga**](./order-saga/) | Checkout that refunds and releases stock when a later step fails | Flows with checkpointed steps, replay after a crash, compensating steps, idempotency keys | None |
 | [**Browser Screenshots**](./browser-screenshots/) | Check many web pages with headless Chromium | Playwright on the native runtime, fan-out with a concurrency cap, retries per URL, small outputs | `playwright` |
 | [**Monte Carlo**](./monte-carlo/) | Price an option with tens of millions of simulated paths | Fan-out across `8c-32g` task runs, a process pool per run, reproducible seeds, map-reduce with a confidence interval | `numpy` |
+| [**Content Moderation**](./content-moderation/) | Moderate user posts (text and images): approve, flag for review, or reject | Fan-out per post with a concurrency cap, retries on the API calls only, policy decisions and permanent errors returned as results | `openai`, `httpx2` |
 
 ### 1. Hello World
 
@@ -212,3 +213,14 @@ Price an Asian call option by simulating tens of millions of price paths with nu
 - Safe retries on the pure, deterministic chunk task; none on the fan-out
 
 [View Monte Carlo Example →](./monte-carlo/)
+
+### 16. Content Moderation
+
+Moderate user-generated posts with the OpenAI moderation endpoint: each post runs in its own task run, a two-threshold policy approves, flags for review, or rejects it, and flagged posts get a short note for the human reviewer.
+
+- One task run per post with `ctx.run` and `asyncio.gather`, capped by a semaphore
+- Retries on the tasks that call OpenAI or download images; the fan-out task doesn't retry
+- Policy decisions and errors a retry can't fix (missing image, unknown model) returned as results
+- A conditional second step: only flagged posts get a reviewer note from a chat model
+
+[View Content Moderation Example →](./content-moderation/)
