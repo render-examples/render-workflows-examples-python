@@ -32,6 +32,7 @@ Render Workflows support both Python and TypeScript. This repo contains Python e
 | [**Browser Screenshots**](./browser-screenshots/) | Check many web pages with headless Chromium | Playwright on the native runtime, fan-out with a concurrency cap, retries per URL, small outputs | `playwright` |
 | [**Monte Carlo**](./monte-carlo/) | Price an option with tens of millions of simulated paths | Fan-out across `8c-32g` task runs, a process pool per run, reproducible seeds, map-reduce with a confidence interval | `numpy` |
 | [**Content Moderation**](./content-moderation/) | Moderate user posts (text and images): approve, flag for review, or reject | Fan-out per post with a concurrency cap, retries on the API calls only, policy decisions and permanent errors returned as results | `openai`, `httpx2` |
+| [**Webhook Processing**](./webhook-processing/) | Receive GitHub webhooks and process each delivery exactly once | Signature verification, fast ack, starting tasks from a web service, dedupe by delivery ID, retries, replay | `fastapi`, `uvicorn`, `psycopg` |
 
 ### 1. Hello World
 
@@ -224,3 +225,16 @@ Moderate user-generated posts with the OpenAI moderation endpoint: each post run
 - A conditional second step: only flagged posts get a reviewer note from a chat model
 
 [View Content Moderation Example →](./content-moderation/)
+
+### 17. Webhook Processing
+
+A GitHub webhook receiver that answers in milliseconds and leaves the work to a workflow task.
+
+- Verifies `X-Hub-Signature-256` against the raw body
+- Stores each delivery in Postgres and starts a task with only the delivery ID
+- A redelivery of a processed delivery is a no-op, and a retried task can't apply a delivery twice
+- Replays deliveries that were stored but never processed
+
+It needs Postgres. Locally, a script sends signed test deliveries; once deployed, GitHub sends real ones.
+
+[View Webhook Processing Example →](./webhook-processing/)
