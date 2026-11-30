@@ -40,6 +40,7 @@ Render Workflows support both Python and TypeScript. This repo contains Python e
 | [**Pi coding agent**](./pi-agent/) | Coding agent that fixes a support ticket in a cloned repo | TypeScript only: Pi's SDK has no Python package. Points to the TypeScript example | None |
 | [**Claude Agent SDK**](./claude-agent-sdk/) | Support-ticket triage agent with custom tools | Agent SDK inside a task, in-process MCP tools, structured output, fan-out per ticket, retry only the model task | `claude-agent-sdk` |
 | [**AI Chat Turns**](./ai-chat-turns/) | Chat app where each turn is a workflow task | Start a task from a web service, one turn per conversation, idempotency keys, finishing turns after a restart | `openai-agents`, `fastapi`, `psycopg` |
+| [**LLM Evals**](./llm-evals/) | Compare OpenAI and Anthropic models with an LLM judge | Fan-out per model × case, per-provider concurrency cap, structured judge verdicts, scorecard | `openai`, `anthropic` |
 
 ### 1. Hello World
 
@@ -324,3 +325,14 @@ A chat app where each turn of a conversation runs as a workflow task: a FastAPI 
 - Turns in flight when the API restarts still get recorded
 
 [View AI Chat Turns Example →](./ai-chat-turns/)
+
+### 25. LLM Evals
+
+Compare models on the same dataset: every model answers every support ticket in its own task run, an LLM judge grades each answer, and a parent task returns a scorecard per model.
+
+- One task run per model × case with `ctx.run` and `asyncio.gather`
+- A semaphore per provider caps model calls in flight, to stay under rate limits
+- Structured outputs from both OpenAI and Anthropic, including the judge's verdict
+- Retries on the model-calling tasks only; errors a retry can't fix returned as results
+
+[View LLM Evals Example →](./llm-evals/)
