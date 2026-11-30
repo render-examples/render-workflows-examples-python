@@ -27,6 +27,7 @@ Render Workflows support both Python and TypeScript. This repo contains Python e
 | [**Batch OCR**](./batch-ocr/) | OCR over many scanned PDFs with Tesseract and Poppler | Docker-based workflow service, per-task compute plans, fan-out in chunks, error classification | `httpx`, Tesseract, Poppler |
 | [**Voice Pipeline**](./voice-pipeline/) | Answer a recorded voice message with STT, an LLM and TTS | One task per step, chaining with `ctx.run`, audio passed as base64 under the 4 MB argument cap, retry each step and not the orchestrator | `openai` |
 | [**Web Service API**](./web-service-api/) | The smallest correct web service in front of a workflow | Start a task from an API and return 202, idempotency keys, read status and result by run ID, 400 for bad input | `fastapi`, `uvicorn` |
+| [**Idempotent Side Effects**](./idempotent-side-effects/) | Retry an LLM call without repeating a refund credit | Separate tasks for the model call and the side effect, idempotency keys from business input, `ON CONFLICT DO NOTHING`, an injected failure to watch the retry | `openai`, `psycopg` |
 
 ### 1. Hello World
 
@@ -161,3 +162,14 @@ The smallest correct way to put a web service in front of a workflow: a FastAPI 
 - No database: Render keeps results for 30 days
 
 [View Web Service API Example →](./web-service-api/)
+
+### 12. Idempotent Side Effects
+
+A refund flow that drafts its decision with OpenAI and then issues a refund credit exactly once, even when the task that issues it fails after the write and Render retries it.
+
+- The model call and the side effect are separate tasks with their own retries
+- The idempotency key comes from the account and order, not the run or attempt
+- Postgres `INSERT ... ON CONFLICT DO NOTHING` on that key, plus the same key for providers like Stripe
+- A switch that fails the credit task once, right after the write, to watch the retry skip it
+
+[View Idempotent Side Effects Example →](./idempotent-side-effects/)
