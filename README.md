@@ -39,6 +39,7 @@ Render Workflows support both Python and TypeScript. This repo contains Python e
 | [**PDF Extraction**](./pdf-extraction/) | Extract invoice fields from text-layer PDFs with an LLM | Structured Outputs with page numbers, bounded re-prompts, exceptions for review, idempotency keys, Postgres upsert | `openai`, `pypdf`, `psycopg` |
 | [**Pi coding agent**](./pi-agent/) | Coding agent that fixes a support ticket in a cloned repo | TypeScript only: Pi's SDK has no Python package. Points to the TypeScript example | None |
 | [**Claude Agent SDK**](./claude-agent-sdk/) | Support-ticket triage agent with custom tools | Agent SDK inside a task, in-process MCP tools, structured output, fan-out per ticket, retry only the model task | `claude-agent-sdk` |
+| [**AI Chat Turns**](./ai-chat-turns/) | Chat app where each turn is a workflow task | Start a task from a web service, one turn per conversation, idempotency keys, finishing turns after a restart | `openai-agents`, `fastapi`, `psycopg` |
 
 ### 1. Hello World
 
@@ -312,3 +313,14 @@ Run an agent built with the Claude Agent SDK as a workflow task: a support-ticke
 The SDK runs the agent loop inside a single task. Compare with OpenAI Agent, where every model call and tool call is its own task.
 
 [View Claude Agent SDK Example →](./claude-agent-sdk/)
+
+### 24. AI Chat Turns
+
+A chat app where each turn of a conversation runs as a workflow task: a FastAPI service stores messages in Postgres, a task writes each reply, and the API learns when the reply is ready.
+
+- Web service starts a task per turn and returns 202 right away
+- One turn at a time per conversation, enforced in Postgres
+- Idempotency keys on the task run and on the agent's write tool
+- Turns in flight when the API restarts still get recorded
+
+[View AI Chat Turns Example →](./ai-chat-turns/)
