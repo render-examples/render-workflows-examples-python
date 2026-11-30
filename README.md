@@ -23,6 +23,7 @@ Render Workflows support both Python and TypeScript. This repo contains Python e
 | [**Data Pipeline**](./data-pipeline/) | Multi-source customer analytics pipeline | Parallel extraction, data enrichment, combining parallel + sequential patterns | `httpx` |
 | [**File Analyzer**](./file-analyzer/) | API service calling workflow tasks for file analysis | Client SDK + Task SDK, workflow slugs, service separation, FastAPI integration | `fastapi`, `uvicorn` |
 | [**OpenAI Agents SDK**](./openai-agents-sdk/) | Support-ticket triage agent with handoffs | Agents SDK inside a task, fan-out per ticket, typed results, retry only the model task | `openai-agents` |
+| [**Sandbox Fan-out**](./sandbox-fanout/) | Run untrusted jobs in parallel, one Render Sandbox per job | Sandboxes from a task, deny-all networking, retry in a new sandbox, capped fan-out, cleanup in `finally` | None (`render` only) |
 | [**Batch OCR**](./batch-ocr/) | OCR over many scanned PDFs with Tesseract and Poppler | Docker-based workflow service, per-task compute plans, fan-out in chunks, error classification | `httpx`, Tesseract, Poppler |
 
 ### 1. Hello World
@@ -114,7 +115,19 @@ The SDK runs the agent loop inside a single task. Compare with OpenAI Agent, whe
 
 [View OpenAI Agents SDK Example →](./openai-agents-sdk/)
 
-### 8. Batch OCR
+### 8. Sandbox Fan-out
+
+Run untrusted code safely — a batch of jobs, each a Python script and an input CSV, runs in parallel with one Render Sandbox per job.
+
+- Create, use, and terminate sandboxes from a workflow task with the Render SDK
+- Copy a job's files into a sandbox and its result back out
+- Block all outbound network access for untrusted code
+- Raise on a nonzero exit code so Render retries the job in a new sandbox
+- Cap how many sandboxes run at once, and keep failed jobs in the batch summary
+
+[View Sandbox Fan-out Example →](./sandbox-fanout/)
+
+### 9. Batch OCR
 
 Read the text out of many scanned PDFs, one task run per document, on a workflow service that builds from a Dockerfile.
 
