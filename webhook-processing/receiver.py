@@ -14,8 +14,6 @@ It does no processing itself, so it answers in well under GitHub's 10-second
 limit.
 """
 
-import hashlib
-import hmac
 import json
 import logging
 import os
@@ -28,6 +26,7 @@ from psycopg.types.json import Jsonb
 from render import RenderAsync
 
 import db
+from signature import signature_ok
 
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
@@ -63,16 +62,6 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Webhook processing", lifespan=lifespan)
 
 
-def signature_ok(body: bytes, header: str | None) -> bool:
-    """Check X-Hub-Signature-256: "sha256=" + the HMAC-SHA256 hex digest of the body."""
-    if not header:
-        return False
-    expected = "sha256=" + hmac.new(secret, body, hashlib.sha256).hexdigest()
-    # compare_digest takes the same time wherever the strings differ, so the
-    # response time doesn't leak how much of a forged signature was right.
-    return hmac.compare_digest(expected, header)
-
-
 @app.post("/webhooks/github")
 async def github_webhook(request: Request):
     started = time.perf_counter()
@@ -80,7 +69,7 @@ async def github_webhook(request: Request):
     # Verify against the exact bytes GitHub signed. Parsing and re-encoding
     # the JSON first would change them.
     body = await request.body()
-    if not signature_ok(body, request.headers.get("X-Hub-Signature-256")):
+    if not signature_ok(secret, body, request.headers.get("X-Hub-Signature-256")):
         logger.warning("[RECEIVER] Rejected a request with a missing or bad signature")
         return JSONResponse(status_code=401, content={"detail": "Bad signature"})
 
