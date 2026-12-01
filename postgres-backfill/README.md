@@ -101,7 +101,7 @@ render workflows tasks runs start backfill_orders --local --input='[1000, "<run-
 
 ## Deploy to Render
 
-The [Blueprint](render.yaml) creates the workflow and a Postgres database in the same region, and passes the database's internal URL to the workflow as `DATABASE_URL`. Task and flow runs reach the database over the private network.
+The [Blueprint](render.yaml) creates the workflow and a Postgres database in the same region, and passes the database's internal URL to the workflow as `DATABASE_URL`. Task and flow runs reach the database over the private network. The Blueprint puts both in a `postgres-backfill-py` project, in its `production` environment.
 
 Fork this repository. You can deploy the Blueprint from the CLI or Dashboard.
 

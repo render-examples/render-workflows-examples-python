@@ -1,26 +1,30 @@
-services:
-  - type: workflow
-    name: web-service-api-py
-    runtime: python
-    region: oregon
-    rootDir: web-service-api
-    buildCommand: pip install -r requirements.txt
-    startCommand: python workflow.py
+projects:
+  - name: web-service-api-py
+    environments:
+      - name: production
+        services:
+          - type: workflow
+            name: web-service-api-py
+            runtime: python
+            region: oregon
+            rootDir: web-service-api
+            buildCommand: pip install -r requirements.txt
+            startCommand: python workflow.py
 
-  - type: web
-    name: web-service-api-py-api
-    runtime: python
-    plan: free
-    region: oregon
-    rootDir: web-service-api
-    buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn api:app --host 0.0.0.0 --port $PORT
-    healthCheckPath: /healthz
-    envVars:
-      - key: WORKFLOW_SLUG
-        fromService:
-          type: workflow
-          name: web-service-api-py
-          property: slug
-      - key: RENDER_API_KEY
-        sync: false
+          - type: web
+            name: web-service-api-py-api
+            runtime: python
+            plan: free
+            region: oregon
+            rootDir: web-service-api
+            buildCommand: pip install -r requirements.txt
+            startCommand: uvicorn api:app --host 0.0.0.0 --port $PORT
+            healthCheckPath: /healthz
+            envVars:
+              - key: WORKFLOW_SLUG
+                fromService:
+                  type: workflow
+                  name: web-service-api-py
+                  property: slug
+              - key: RENDER_API_KEY
+                sync: false

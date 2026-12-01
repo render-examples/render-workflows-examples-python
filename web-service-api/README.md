@@ -102,7 +102,7 @@ The local task server doesn't apply idempotency keys: sending the same `Idempote
 
 ## Deploy to Render
 
-The [Blueprint](render.yaml) creates the API web service and the workflow, and passes the workflow's slug to the API as `WORKFLOW_SLUG`.
+The [Blueprint](render.yaml) creates the API web service and the workflow, and passes the workflow's slug to the API as `WORKFLOW_SLUG`. The Blueprint puts both in a `web-service-api-py` project, in its `production` environment.
 
 Fork this repository. You can deploy the Blueprint from the CLI or Dashboard.
 

@@ -1,43 +1,47 @@
-services:
-  - type: workflow
-    name: webhook-processing-py
-    runtime: python
-    region: oregon
-    rootDir: webhook-processing
-    buildCommand: pip install -r requirements.txt
-    startCommand: python workflow.py
-    envVars:
-      - key: DATABASE_URL
-        fromDatabase:
-          name: webhook-processing-py-db
-          property: connectionString
+projects:
+  - name: webhook-processing-py
+    environments:
+      - name: production
+        services:
+          - type: workflow
+            name: webhook-processing-py
+            runtime: python
+            region: oregon
+            rootDir: webhook-processing
+            buildCommand: pip install -r requirements.txt
+            startCommand: python workflow.py
+            envVars:
+              - key: DATABASE_URL
+                fromDatabase:
+                  name: webhook-processing-py-db
+                  property: connectionString
 
-  - type: web
-    name: webhook-processing-py-receiver
-    runtime: python
-    plan: starter
-    region: oregon
-    rootDir: webhook-processing
-    buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn receiver:app --host 0.0.0.0 --port $PORT
-    healthCheckPath: /healthz
-    envVars:
-      - key: DATABASE_URL
-        fromDatabase:
-          name: webhook-processing-py-db
-          property: connectionString
-      - key: WORKFLOW_SLUG
-        fromService:
-          type: workflow
-          name: webhook-processing-py
-          property: slug
-      - key: RENDER_API_KEY
-        sync: false
-      - key: GITHUB_WEBHOOK_SECRET
-        generateValue: true
+          - type: web
+            name: webhook-processing-py-receiver
+            runtime: python
+            plan: starter
+            region: oregon
+            rootDir: webhook-processing
+            buildCommand: pip install -r requirements.txt
+            startCommand: uvicorn receiver:app --host 0.0.0.0 --port $PORT
+            healthCheckPath: /healthz
+            envVars:
+              - key: DATABASE_URL
+                fromDatabase:
+                  name: webhook-processing-py-db
+                  property: connectionString
+              - key: WORKFLOW_SLUG
+                fromService:
+                  type: workflow
+                  name: webhook-processing-py
+                  property: slug
+              - key: RENDER_API_KEY
+                sync: false
+              - key: GITHUB_WEBHOOK_SECRET
+                generateValue: true
 
-databases:
-  - name: webhook-processing-py-db
-    plan: free
-    region: oregon
-    ipAllowList: []
+        databases:
+          - name: webhook-processing-py-db
+            plan: free
+            region: oregon
+            ipAllowList: []

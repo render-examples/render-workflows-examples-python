@@ -1,21 +1,25 @@
-services:
-  - type: workflow
-    name: idempotent-side-effects-py
-    runtime: python
-    region: oregon
-    rootDir: idempotent-side-effects
-    buildCommand: pip install -r requirements.txt
-    startCommand: python main.py
-    envVars:
-      - key: DATABASE_URL
-        fromDatabase:
-          name: idempotent-side-effects-py-db
-          property: connectionString
-      - key: OPENAI_API_KEY
-        sync: false
+projects:
+  - name: idempotent-side-effects-py
+    environments:
+      - name: production
+        services:
+          - type: workflow
+            name: idempotent-side-effects-py
+            runtime: python
+            region: oregon
+            rootDir: idempotent-side-effects
+            buildCommand: pip install -r requirements.txt
+            startCommand: python main.py
+            envVars:
+              - key: DATABASE_URL
+                fromDatabase:
+                  name: idempotent-side-effects-py-db
+                  property: connectionString
+              - key: OPENAI_API_KEY
+                sync: false
 
-databases:
-  - name: idempotent-side-effects-py-db
-    plan: free
-    region: oregon
-    ipAllowList: []
+        databases:
+          - name: idempotent-side-effects-py-db
+            plan: free
+            region: oregon
+            ipAllowList: []
