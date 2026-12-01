@@ -104,7 +104,7 @@ Run the same ticket again without the failure (drop `, true`). The model drafts 
 
 ## Deploy to Render
 
-The [Blueprint](render.yaml) creates the workflow and a Postgres database in the same region, and passes the database's internal URL to the workflow as `DATABASE_URL`. The Blueprint puts both in an `idempotent-side-effects-py` project, in its `production` environment.
+The [Blueprint](render.yaml) creates the workflow and a Postgres database in the same region, and passes the database's internal URL to the workflow as `DATABASE_URL`. The Blueprint puts both in an `idempotent-side-effects-py` project, in its `development` environment.
 
 Fork this repository. You can deploy the Blueprint from the CLI or Dashboard.
 

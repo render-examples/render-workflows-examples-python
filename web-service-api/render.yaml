@@ -1,7 +1,7 @@
 projects:
   - name: web-service-api-py
     environments:
-      - name: production
+      - name: development
         services:
           - type: workflow
             name: web-service-api-py

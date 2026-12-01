@@ -1,7 +1,7 @@
 projects:
   - name: webhook-processing-py
     environments:
-      - name: production
+      - name: development
         services:
           - type: workflow
             name: webhook-processing-py

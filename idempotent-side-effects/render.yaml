@@ -1,7 +1,7 @@
 projects:
   - name: idempotent-side-effects-py
     environments:
-      - name: production
+      - name: development
         services:
           - type: workflow
             name: idempotent-side-effects-py

@@ -1,7 +1,7 @@
 projects:
   - name: postgres-backfill-py
     environments:
-      - name: production
+      - name: development
         services:
           - type: workflow
             name: postgres-backfill-py
