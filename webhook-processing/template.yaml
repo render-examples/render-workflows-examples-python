@@ -30,8 +30,6 @@ nextSteps:
     hint: Returns 202 with the run ID. Send it again with --delivery-id <id> to see a redelivery return 200 with "duplicate":true.
   - label: Deploy to Render
     hint: |
-      Push this code to a Git repository, then create three resources in the Render Dashboard:
-      • A Postgres database.
-      • A workflow service. Build command: {{renderBuildCommand}}. Start command: {{renderStartCommand}}. Environment: DATABASE_URL (the database's internal URL).
-      • A web service on a paid instance type. Same build command. Start command: uvicorn receiver:app --host 0.0.0.0 --port $PORT. Environment: DATABASE_URL, GITHUB_WEBHOOK_SECRET, RENDER_API_KEY, WORKFLOW_SLUG (the workflow service's slug).
-      Then add a GitHub webhook to https://<your-web-service>.onrender.com/webhooks/github with content type application/json, the same secret, and the Pushes and Issues events.
+      If this project is the repository root, remove both rootDir entries from render.yaml.
+      Push the project to your repository, then deploy the Blueprint with the Render CLI or Dashboard.
+      See the README for both paths, the RENDER_API_KEY it asks for, and the GitHub webhook to add.
