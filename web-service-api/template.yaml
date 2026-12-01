@@ -27,6 +27,6 @@ nextSteps:
     hint: Use the run_id from the previous step. The report is in result once status is completed.
   - label: Deploy to Render
     hint: |
-      Push this code to a Git repository, then create two services in the Render Dashboard:
-      • A workflow service. Build command: {{renderBuildCommand}}. Start command: {{renderStartCommand}}.
-      • A web service. Same build command. Start command: uvicorn api:app --host 0.0.0.0 --port $PORT. Environment: RENDER_API_KEY, WORKFLOW_SLUG (the workflow service's slug).
+      If this project is the repository root, remove both rootDir entries from render.yaml.
+      Push the project to your repository, then deploy the Blueprint with the Render CLI or Dashboard.
+      See the README for both paths and the RENDER_API_KEY it asks for.

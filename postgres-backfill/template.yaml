@@ -29,6 +29,6 @@ nextSteps:
     hint: Chunk 10 retries on its own; chunks 0 to 9 don't run again. The result ends with "remaining_nulls" 0.
   - label: Deploy to Render
     hint: |
-      Push this code to a Git repository, then create two resources in the Render Dashboard, in the same region:
-      • A Postgres database.
-      • A workflow service. Build command: {{renderBuildCommand}}. Start command: {{renderStartCommand}}. Environment: DATABASE_URL (the database's internal URL).
+      If this project is the repository root, remove the rootDir entry from render.yaml.
+      Push the project to your repository, then deploy the Blueprint with the Render CLI or Dashboard.
+      See the README for both paths and the commands that seed the table and start a backfill.

@@ -144,35 +144,18 @@ render workflows tasks runs start process_delivery --local --input='["<delivery_
 
 ## Deploy to Render
 
-Create three resources in the Render Dashboard, connected to your repository:
+The [Blueprint](render.yaml) creates the receiver web service, the workflow, and a Postgres database, and connects both services to the database. The receiver runs on a Starter instance, because a free instance starts too slowly for GitHub (see [Limits and gotchas](#limits-and-gotchas)).
 
-1. **Postgres**: **New > Postgres**. Any plan works. Copy its **Internal Database URL**.
+Fork this repository. You can deploy the Blueprint from the CLI or Dashboard.
 
-2. **Workflow service**: **New > Workflow**.
+- **CLI** (early access, v2.35.0 or later). Replace `YOUR_FORK_URL` with your fork's Git URL and run `render ea blueprints create --repo YOUR_FORK_URL --path webhook-processing/render.yaml`. Review the plan, fill in the [secret values](https://render.com/docs/infrastructure-as-code#providing-secret-values), and run the approval command in the output.
+- **Dashboard**. Select **New > Blueprint**, connect your fork, and set **Blueprint Path** to `webhook-processing/render.yaml`. Enter the key, review the three resources, and select **Deploy Blueprint**.
 
-   | Field | Value |
-   |---|---|
-   | Language | Python |
-   | Root Directory | `webhook-processing` (leave empty if this folder is the repository root) |
-   | Build Command | `pip install -r requirements.txt` |
-   | Start Command | `python workflow.py` |
-   | Environment variables | `DATABASE_URL` (the internal URL) |
+Supply `RENDER_API_KEY` for the receiver: a [Render API key](https://render.com/docs/api-keys) from the same workspace as the workflow, with only **Run workflow tasks: Run**. The Blueprint generates `GITHUB_WEBHOOK_SECRET`. Copy it from the receiver's **Environment** page for the next step.
 
-   Note the service's slug, shown on its page.
+The database uses the free plan, which expires after 30 days. A workspace can have one free database, so if yours already has one, change the database's `plan` in `render.yaml` before you deploy. See [free Postgres limits](https://render.com/docs/free#free-postgres).
 
-3. **Web service**: **New > Web Service**.
-
-   | Field | Value |
-   |---|---|
-   | Language | Python |
-   | Root Directory | `webhook-processing` |
-   | Build Command | `pip install -r requirements.txt` |
-   | Start Command | `uvicorn receiver:app --host 0.0.0.0 --port $PORT` |
-   | Instance Type | A paid instance type (see [Limits and gotchas](#limits-and-gotchas)) |
-   | Health Check Path | `/healthz` |
-   | Environment variables | `DATABASE_URL`, `GITHUB_WEBHOOK_SECRET`, `RENDER_API_KEY`, `WORKFLOW_SLUG` |
-
-   `RENDER_API_KEY` is a [Render API key](https://render.com/docs/api-keys) from the same workspace as the workflow service; the receiver only needs **Run workflow tasks: Run**. `WORKFLOW_SLUG` is the workflow service's slug. Generate a new `GITHUB_WEBHOOK_SECRET` for production.
+If you used `render workflows init` and your project is at the repository root, remove both `rootDir` entries from the Blueprint before pushing your code. Omit `--path` in the CLI or leave **Blueprint Path** at its default in the Dashboard.
 
 Then add the webhook in GitHub: in your repository, **Settings > Webhooks > Add webhook**.
 
