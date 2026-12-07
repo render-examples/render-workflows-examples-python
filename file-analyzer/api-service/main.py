@@ -50,7 +50,7 @@ class AnalysisResponse(BaseModel):
     task_run_id: str
     status: str
     message: str
-    result: dict[str, Any] | None = None
+    result: list[dict[str, Any]] | None = None
 
 
 class HealthResponse(BaseModel):

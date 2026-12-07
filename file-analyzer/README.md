@@ -233,7 +233,7 @@ print(result.results)   # Task return value
 ### Prerequisites
 
 - Python 3.11+
-- Render API key
+- The [Render CLI](https://render.com/docs/cli) for local development
 
 ### Running the Workflow Service
 
@@ -244,8 +244,8 @@ cd file-analyzer/workflow-service
 # Install dependencies
 pip install -r requirements.txt
 
-# Run the service
-python main.py
+# Run the local task server
+render workflows dev --port 8212 -- python main.py
 ```
 
 The service will start and register all tasks. Keep this running.
@@ -261,12 +261,10 @@ cd file-analyzer/api-service
 # Install dependencies
 pip install -r requirements.txt
 
-# Set environment variables
-export RENDER_API_KEY="your_render_api_key"
-export WORKFLOW_SERVICE_SLUG="local"  # For local development
+cp .env.example .env
 
 # Run the service
-uvicorn main:app --host 0.0.0.0 --port 8000
+uvicorn main:app --env-file .env --port 8000
 ```
 
 ### Testing Locally
