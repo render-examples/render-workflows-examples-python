@@ -1,0 +1,2 @@
+Edit an article title
+Open the draft, change its title, and publish the update.

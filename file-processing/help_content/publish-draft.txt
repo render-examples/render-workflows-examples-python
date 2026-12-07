@@ -1,0 +1,2 @@
+Publish a draft
+Preview the draft and select Publish to make it visible to readers.

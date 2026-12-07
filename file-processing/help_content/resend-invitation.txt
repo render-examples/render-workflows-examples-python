@@ -1,0 +1,2 @@
+Resend an invitation
+Find the pending invitation on the Members page and select Resend.

@@ -22,6 +22,8 @@ from pathlib import Path
 
 from render import Retry, TaskContext, Workflows
 
+from help_center import app as help_center_app
+
 # Configure logging
 logging.basicConfig(
     level=logging.INFO,
@@ -523,4 +525,4 @@ async def generate_consolidated_report(ctx: TaskContext, batch_result: dict) -> 
 
 
 if __name__ == "__main__":
-    app.start()
+    Workflows.from_workflows(app, help_center_app).start()

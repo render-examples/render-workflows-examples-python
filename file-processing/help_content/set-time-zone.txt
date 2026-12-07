@@ -1,0 +1,2 @@
+Set your time zone
+Open Profile preferences and choose your local time zone.
