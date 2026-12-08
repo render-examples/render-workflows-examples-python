@@ -101,23 +101,18 @@ render workflows tasks runs start backfill_orders --local --input='[1000, "<run-
 
 ## Deploy to Render
 
-Create two resources in the Render Dashboard, in the same region:
+The [Blueprint](render.yaml) creates the workflow and a Postgres database in the same region, and passes the database's internal URL to the workflow as `DATABASE_URL`. Task and flow runs reach the database over the private network. The Blueprint puts both in a `postgres-backfill-py` project, in its `development` environment.
 
-1. **Postgres**: **New > Postgres**. Copy its **Internal Database URL**.
-2. **Workflow service**: **New > Workflow**, connected to your repository.
+Fork this repository. You can deploy the Blueprint from the CLI or Dashboard.
 
-   | Field | Value |
-   |---|---|
-   | Language | Python |
-   | Root Directory | `postgres-backfill` (the folder that holds `main.py`). Leave it empty if this folder is the repository root. |
-   | Build Command | `pip install -r requirements.txt` |
-   | Start Command | `python main.py` |
-   | Region | The database's region |
-   | Environment variables | `DATABASE_URL` (the internal URL) |
+- **CLI** (early access, v2.35.0 or later). Replace `YOUR_FORK_URL` with your fork's Git URL and run `render ea blueprints create --repo YOUR_FORK_URL --path postgres-backfill/render.yaml`. Review the plan and run the approval command in the output.
+- **Dashboard**. Select **New > Blueprint**, connect your fork, and set **Blueprint Path** to `postgres-backfill/render.yaml`. Review the two resources and select **Deploy Blueprint**.
 
-Task and flow runs reach the database over the private network, like your other services in the same region.
+The database uses the free plan, which expires after 30 days. A workspace can have one free database, so if yours already has one, change the database's `plan` in `render.yaml` before you deploy. See [free Postgres limits](https://render.com/docs/free#free-postgres).
 
-Once the first version is ready, seed the table and start a run. The slug is your workflow service's slug:
+If you used `render workflows init` and your project is at the repository root, remove the `rootDir` entry from the Blueprint before pushing your code. Omit `--path` in the CLI or leave **Blueprint Path** at its default in the Dashboard.
+
+Once the first version is ready, seed the table and start a run. `<workflow-slug>` is the workflow's slug, shown on its page in the Dashboard:
 
 ```bash
 render workflows tasks runs start <workflow-slug>/seed_orders --input='[1000000]'

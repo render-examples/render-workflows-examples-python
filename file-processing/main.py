@@ -22,6 +22,8 @@ from pathlib import Path
 
 from render import Retry, TaskContext, Workflows
 
+from help_center import app as help_center_app
+
 # Configure logging
 logging.basicConfig(
     level=logging.INFO,
@@ -491,7 +493,7 @@ async def generate_consolidated_report(ctx: TaskContext, batch_result: dict) -> 
 
         if file_type == "csv":
             total_csv_rows += analysis.get("total_records", 0)
-        elif file_type == "text":
+        elif file_type in ("txt", "text"):
             total_text_words += analysis.get("total_words", 0)
         elif file_type == "json":
             total_json_keys += analysis.get("total_keys", 0)
@@ -523,4 +525,4 @@ async def generate_consolidated_report(ctx: TaskContext, batch_result: dict) -> 
 
 
 if __name__ == "__main__":
-    app.start()
+    Workflows.from_workflows(app, help_center_app).start()

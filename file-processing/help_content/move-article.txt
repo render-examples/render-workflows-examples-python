@@ -1,0 +1,2 @@
+Move an article
+Open the article menu and choose its destination collection.

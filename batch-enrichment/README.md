@@ -71,6 +71,8 @@ render workflows tasks runs start enrich_csv --local --input='[]'
 
 Small batches often finish within a few minutes, but OpenAI only promises 24 hours. The run returns the enriched rows, plus a `failed` list. Row `C-011` has no company name, so it's reported as failed without being sent.
 
+For a one-request test, use [sample.csv](./sample.csv). It contains Bluefin Payroll and the row with the missing company name. Pass its raw HTTPS URL as the task argument.
+
 To enrich your own CSV, host it at an `http` or `https` URL the task can reach. It needs `id` and `company` columns; `website` and `description` are optional. Other URL schemes, such as `file://`, and files over 5 MB are rejected (`MAX_CSV_BYTES` in `main.py`):
 
 ```bash

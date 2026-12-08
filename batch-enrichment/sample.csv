@@ -1,0 +1,3 @@
+id,company,website,description
+C-002,Bluefin Payroll,bluefinpayroll.example,"Payroll and benefits software for restaurants. Seed-stage startup with a team of 9."
+C-011,,unknown.example,"Row with no company name, to show input validation."

@@ -1,0 +1,2 @@
+Restore an article
+Open Archived articles and restore the draft before publishing again.
