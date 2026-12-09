@@ -2,18 +2,17 @@
 
 This hello-world example demonstrates three foundational workflow patterns:
 
+- A flow that chains two task runs and combines their results (`sum_squares`)
 - A minimal task definition (`calculate_square`)
-- A task that chains runs of another task (`sum_squares`)
 - A task with custom retry behavior (`flip_coin`)
 
 ## What You'll Learn
 
-- How to define tasks with `@app.task`
-- How to run one task from another with `ctx.run`
-- How to run tasks in parallel with `asyncio.gather`
+- How to define flows with `@app.flow` and tasks with `@app.task`
+- How to chain task runs from a flow with `ctx.invoke`
 - How to customize retry behavior with `Retry`
 
-## Example Tasks
+## Example Flow and Tasks
 
 ### `calculate_square(ctx, a: int) -> int`
 
@@ -22,16 +21,12 @@ task, it receives a `TaskContext` as its first parameter.
 
 ### `sum_squares(ctx, a: int, b: int) -> int`
 
-Chains two runs of `calculate_square` and sums the results.
-
-It uses `ctx.run(...)` to run each one on its own compute, and
-`asyncio.gather(...)` to run them in parallel:
+The flow chains two runs of `calculate_square` in order and sums their results.
 
 ```python
-result1, result2 = await asyncio.gather(
-    ctx.run(calculate_square, a),
-    ctx.run(calculate_square, b),
-)
+first = await ctx.invoke(calculate_square, a)
+second = await ctx.invoke(calculate_square, b)
+return first + second
 ```
 
 ### `flip_coin(ctx) -> str`
@@ -52,31 +47,32 @@ Retry policy in this example:
 ### Prerequisites
 
 - Python 3.11+
+- [Render CLI](https://render.com/docs/cli) v2.42.0 or later
 
 ### Run locally
 
-> Make sure you've installed the latest version of the [Render CLI](https://render.com/docs/cli).
-
-1. From this template's root, start the local task server:
+1. From this template's root, start the local workflow server:
 
     ```bash
     pip install -r requirements.txt
     render workflows dev -- python main.py
     ```
 
-2. In a separate terminal, trigger task runs:
+2. In a separate terminal, start a flow run:
 
     ```bash
-    render workflows tasks runs start calculate_square --local --input='{"a": 5}'
-    render workflows tasks runs start sum_squares --local --input='{"a": 3, "b": 4}'
-    render workflows tasks runs start flip_coin --local --input='{}'
+    render workflows tasks runs start sum_squares --local --input='[3,4]'
     ```
 
-Expected behavior:
+    With `--local`, the `tasks runs` commands work for both flows and tasks.
 
-- `calculate_square` with `a=5` returns `25`
-- `sum_squares` with `a=3,b=4` returns `25`
-- `flip_coin` may fail and retry before succeeding
+3. Fetch the result. Replace `trn-abc123` with the run ID from the previous command:
+
+    ```bash
+    render workflows tasks runs show trn-abc123 --local
+    ```
+
+    The flow returns `25`.
 
 ## Deploying to Render
 
@@ -89,16 +85,16 @@ Configure your Workflow service with:
 
 ## Key Concepts
 
-### Task registration
+### Registration
 
-Any function decorated with `@app.task` is registered when your service starts via `app.start()`.
+Functions decorated with `@app.flow` or `@app.task` are registered when your
+service starts via `app.start()`.
 
-### Subtasks
+### Chaining runs
 
-Every task receives a `TaskContext` as its first parameter. Inside an `async`
-task, `await ctx.run(other_task, ...)` runs `other_task` on its own compute and
-returns its result. The context parameter isn't part of the task's inputs, so
-`--input` only supplies the parameters that follow it.
+Inside a flow, `await ctx.invoke(other_task, input)` runs the task on its own
+instance and returns its result. The flow can suspend while it waits. Render
+supplies the context, so pass only the parameters that follow it in `--input`.
 
 ### Retries
 
@@ -109,12 +105,13 @@ Use `@app.task(retry=Retry(...))` when transient failures should be retried auto
 ### "Task not found"
 
 - Confirm the service is running
-- Verify task names exactly match: `calculate_square`, `sum_squares`, `flip_coin`
+- Check the definition name. Use `render workflows flows list --local` for
+  flows or `render workflows tasks list --local` for tasks.
 
 ### Import or dependency issues
 
 - Confirm dependency install completed from `requirements.txt`
-- Confirm Python version is 3.10+
+- Confirm Python version is 3.11+
 
 ## Resources
 
