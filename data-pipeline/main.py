@@ -1,75 +1,60 @@
 """
-Data Pipeline Workflow Example
+Data Pipeline Flow + Task Hybrid Example
 
-This example demonstrates a complex data pipeline using Render Workflows. It showcases:
-- Fetching data from multiple sources (APIs, databases)
-- Parallel data extraction
-- Data transformation and enrichment
-- Combining data from multiple sources
-- Final aggregation and reporting
-- Complex workflow orchestration
+Canonical Render Workflows hybrid architecture combining a durable Flow
+(`@app.flow`) with parallel Task fan-out (`@app.task` + `ctx.run`) via
+`ctx.invoke`:
 
-Use Case: Build a comprehensive customer analytics pipeline that combines data
-from multiple sources, enriches it with external APIs, and generates insights
+1. Stage 1 — EXTRACT (parallel via `ctx.invoke`):
+   The flow invokes the `extract_all_sources` batch task, which fans out
+   `fetch_user_data`, `fetch_transaction_data`, and `fetch_engagement_data`
+   concurrently with `asyncio.gather` + `ctx.run`.
+2. Stage 2 — TRANSFORM & ENRICH (`ctx.step`):
+   Combines the extracted payloads, calculates per-user metrics, and attaches
+   geo enrichment in a single checkpointed inline step.
+3. Stage 3 — AGGREGATE (`ctx.step`):
+   Computes revenue, engagement, segment, and geographic insights in a final
+   checkpointed step.
 """
 
 import asyncio
+import hashlib
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
-from render import Retry, TaskContext, Workflows
+from render import FlowContext, Retry, TaskContext, Workflows
+from render.workflows import StepError
 
-# Configure logging
 logging.basicConfig(
     level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
 )
 logger = logging.getLogger(__name__)
 
-# HTTP client for API calls
-_http_client = None
-
-try:
-    import httpx
-except ImportError:
-    logger.warning("httpx not installed. Install with: pip install httpx")
-
-
-def get_http_client():
-    """Get or initialize HTTP client."""
-    global _http_client
-    if _http_client is None:
-        _http_client = httpx.AsyncClient(timeout=30.0)
-    return _http_client
-
-
-# Initialize Workflows app with defaults
 app = Workflows(
     default_retry=Retry(max_retries=3, wait_duration_ms=2000, backoff_scaling=1.5),
     default_timeout=300,
 )
 
+# Inline steps default to 0 retries; configure explicit retries per stage.
+STEP_RETRY = Retry(max_retries=2, wait_duration_ms=1000, backoff_scaling=2.0)
+
+
+def stable_hash(value: str) -> int:
+    """Deterministic hash across worker processes (unlike built-in hash())."""
+    return int.from_bytes(hashlib.sha256(value.encode()).digest()[:4], "big")
+
 
 # ============================================================================
-# Data Source Tasks - Extract from multiple sources
+# Registered Extraction Tasks (fanned out in parallel via ctx.run)
 # ============================================================================
+
 
 @app.task
 async def fetch_user_data(ctx: TaskContext, user_ids: list[str]) -> dict:
-    """
-    Fetch user profile data from user service.
+    """Fetch user profile data from the user service."""
+    logger.info("[SOURCE] Fetching user data for %d users", len(user_ids))
 
-    In production, this would call a real API or database.
-
-    Args:
-        user_ids: List of user IDs to fetch
-
-    Returns:
-        Dictionary containing user data
-    """
-    logger.info(f"[SOURCE] Fetching user data for {len(user_ids)} users")
-
-    # Simulated user database
     mock_users = {
         "user_1": {"id": "user_1", "name": "Alice Johnson", "email": "alice@example.com", "plan": "premium"},
         "user_2": {"id": "user_2", "name": "Bob Smith", "email": "bob@example.com", "plan": "basic"},
@@ -77,297 +62,187 @@ async def fetch_user_data(ctx: TaskContext, user_ids: list[str]) -> dict:
         "user_4": {"id": "user_4", "name": "Diana Prince", "email": "diana@example.com", "plan": "basic"},
     }
 
-    users = [mock_users.get(uid, {"id": uid, "name": "Unknown", "email": f"{uid}@example.com", "plan": "none"}) for uid in user_ids]
-
-    logger.info(f"[SOURCE] Fetched {len(users)} user records")
-
-    return {
-        "success": True,
-        "source": "user_service",
-        "count": len(users),
-        "data": users
-    }
+    users = [
+        mock_users.get(uid, {"id": uid, "name": "Unknown", "email": f"{uid}@example.com", "plan": "none"})
+        for uid in user_ids
+    ]
+    return {"success": True, "source": "user_service", "count": len(users), "data": users}
 
 
 @app.task
 async def fetch_transaction_data(ctx: TaskContext, user_ids: list[str], days: int = 30) -> dict:
-    """
-    Fetch transaction history for users.
+    """Fetch recent transaction history for users."""
+    logger.info("[SOURCE] Fetching transactions for %d users (%d days)", len(user_ids), days)
 
-    In production, this would query a transactions database or data warehouse.
-
-    Args:
-        user_ids: List of user IDs
-        days: Number of days of history to fetch
-
-    Returns:
-        Dictionary containing transaction data
-    """
-    logger.info(f"[SOURCE] Fetching transactions for {len(user_ids)} users ({days} days)")
-
-    # Simulated transaction data
+    now = datetime.now(timezone.utc)
     transactions = []
     for user_id in user_ids:
-        # Generate mock transactions
-        num_transactions = hash(user_id) % 10 + 1
+        num_transactions = stable_hash(user_id) % 10 + 1
         for i in range(num_transactions):
-            transactions.append({
-                "id": f"txn_{user_id}_{i}",
-                "user_id": user_id,
-                "amount": (hash(f"{user_id}_{i}") % 10000) / 100,
-                "type": ["purchase", "refund", "subscription"][hash(f"{user_id}_{i}") % 3],
-                "date": (datetime.now() - timedelta(days=hash(f"{user_id}_{i}") % days)).isoformat()
-            })
-
-    logger.info(f"[SOURCE] Fetched {len(transactions)} transactions")
+            key = f"{user_id}_{i}"
+            h = stable_hash(key)
+            transactions.append(
+                {
+                    "id": f"txn_{key}",
+                    "user_id": user_id,
+                    "amount": (h % 10000) / 100,
+                    "type": ["purchase", "refund", "subscription"][h % 3],
+                    "date": (now - timedelta(days=h % days)).isoformat(),
+                }
+            )
 
     return {
         "success": True,
         "source": "transaction_service",
         "count": len(transactions),
-        "data": transactions
+        "data": transactions,
     }
 
 
 @app.task
 async def fetch_engagement_data(ctx: TaskContext, user_ids: list[str]) -> dict:
-    """
-    Fetch user engagement metrics.
+    """Fetch user engagement metrics from analytics."""
+    logger.info("[SOURCE] Fetching engagement data for %d users", len(user_ids))
 
-    In production, this might come from analytics platforms or event tracking.
-
-    Args:
-        user_ids: List of user IDs
-
-    Returns:
-        Dictionary containing engagement data
-    """
-    logger.info(f"[SOURCE] Fetching engagement data for {len(user_ids)} users")
-
-    # Simulated engagement data
-    engagement = []
-    for user_id in user_ids:
-        engagement.append({
+    now = datetime.now(timezone.utc)
+    engagement = [
+        {
             "user_id": user_id,
-            "page_views": hash(f"pv_{user_id}") % 1000,
-            "sessions": hash(f"sess_{user_id}") % 100,
-            "last_active": (datetime.now() - timedelta(days=hash(user_id) % 30)).isoformat(),
+            "page_views": stable_hash(f"pv_{user_id}") % 1000,
+            "sessions": stable_hash(f"sess_{user_id}") % 100,
+            "last_active": (now - timedelta(days=stable_hash(user_id) % 30)).isoformat(),
             "feature_usage": {
-                "search": hash(f"search_{user_id}") % 50,
-                "export": hash(f"export_{user_id}") % 20,
-                "share": hash(f"share_{user_id}") % 30
-            }
-        })
-
-    logger.info(f"[SOURCE] Fetched engagement for {len(engagement)} users")
-
+                "search": stable_hash(f"search_{user_id}") % 50,
+                "export": stable_hash(f"export_{user_id}") % 20,
+                "share": stable_hash(f"share_{user_id}") % 30,
+            },
+        }
+        for user_id in user_ids
+    ]
     return {
         "success": True,
         "source": "analytics_service",
         "count": len(engagement),
-        "data": engagement
+        "data": engagement,
+    }
+
+
+@app.task
+async def extract_all_sources(ctx: TaskContext, user_ids: list[str]) -> dict:
+    """Batch extraction task invoked from the flow via ctx.invoke.
+
+    Fans out all three source tasks concurrently across isolated task compute.
+    """
+    logger.info("[EXTRACT] Fanning out 3 source tasks for %d users", len(user_ids))
+    user_data, transaction_data, engagement_data = await asyncio.gather(
+        ctx.run(fetch_user_data, user_ids),
+        ctx.run(fetch_transaction_data, user_ids),
+        ctx.run(fetch_engagement_data, user_ids),
+    )
+    return {
+        "user_data": user_data,
+        "transaction_data": transaction_data,
+        "engagement_data": engagement_data,
     }
 
 
 # ============================================================================
-# Enrichment Tasks - Add additional context
+# Plain Inline Step Helpers (run inside the flow via ctx.step)
 # ============================================================================
 
-@app.task
-async def enrich_with_geo_data(ctx: TaskContext, user_email: str) -> dict:
-    """
-    Enrich user data with geographic information.
 
-    In production, this might call a geo-IP service or similar.
-
-    Args:
-        user_email: User email (used as identifier)
-
-    Returns:
-        Dictionary with geographic data
-    """
-    logger.info(f"[ENRICH] Enriching geo data for {user_email}")
-
-    # Simulated geo enrichment
-    geo_data = {
-        "country": ["USA", "Canada", "UK", "Germany"][hash(user_email) % 4],
-        "timezone": ["America/New_York", "America/Toronto", "Europe/London", "Europe/Berlin"][hash(user_email) % 4],
-        "language": ["en-US", "en-CA", "en-GB", "de-DE"][hash(user_email) % 4]
+def enrich_with_geo_data(user_email: str) -> dict:
+    """Attach deterministic geographic metadata for a user."""
+    idx = stable_hash(user_email) % 4
+    return {
+        "country": ["USA", "Canada", "UK", "Germany"][idx],
+        "timezone": ["America/New_York", "America/Toronto", "Europe/London", "Europe/Berlin"][idx],
+        "language": ["en-US", "en-CA", "en-GB", "de-DE"][idx],
     }
 
-    return geo_data
 
-
-@app.task
-async def calculate_user_metrics(
-    ctx: TaskContext,
+def calculate_user_metrics(
     user: dict,
     transactions: list[dict],
-    engagement: dict
+    engagement: dict,
 ) -> dict:
-    """
-    Calculate comprehensive metrics for a single user.
-
-    Combines data from multiple sources to generate user-level insights.
-
-    Args:
-        user: User profile data
-        transactions: User's transaction history
-        engagement: User's engagement metrics
-
-    Returns:
-        Dictionary with calculated metrics
-    """
-    logger.info(f"[METRICS] Calculating metrics for user {user['id']}")
-
-    # Calculate transaction metrics
-    user_transactions = [t for t in transactions if t['user_id'] == user['id']]
-    total_spent = sum(t['amount'] for t in user_transactions if t['type'] == 'purchase')
-    total_refunded = sum(t['amount'] for t in user_transactions if t['type'] == 'refund')
+    """Compute revenue, engagement score, and segment for one user."""
+    user_transactions = [t for t in transactions if t["user_id"] == user["id"]]
+    total_spent = sum(t["amount"] for t in user_transactions if t["type"] == "purchase")
+    total_refunded = sum(t["amount"] for t in user_transactions if t["type"] == "refund")
     net_revenue = total_spent - total_refunded
 
-    # Calculate engagement score (0-100)
-    engagement_score = min(100, (
-        (engagement.get('page_views', 0) / 10) +
-        (engagement.get('sessions', 0) / 2) +
-        sum(engagement.get('feature_usage', {}).values())
-    ))
+    engagement_score = min(
+        100,
+        (engagement.get("page_views", 0) / 10)
+        + (engagement.get("sessions", 0) / 2)
+        + sum(engagement.get("feature_usage", {}).values()),
+    )
 
-    # Classify user segment
-    if user['plan'] == 'premium' and net_revenue > 100:
+    if user["plan"] == "premium" and net_revenue > 100:
         segment = "high_value"
-    elif user['plan'] == 'premium':
+    elif user["plan"] == "premium":
         segment = "premium"
     elif engagement_score > 50:
         segment = "engaged"
     else:
         segment = "standard"
 
-    metrics = {
-        "user_id": user['id'],
-        "name": user['name'],
-        "email": user['email'],
-        "plan": user['plan'],
+    return {
+        "user_id": user["id"],
+        "name": user["name"],
+        "email": user["email"],
+        "plan": user["plan"],
         "transaction_count": len(user_transactions),
         "total_spent": round(total_spent, 2),
         "total_refunded": round(total_refunded, 2),
         "net_revenue": round(net_revenue, 2),
         "engagement_score": round(engagement_score, 2),
         "segment": segment,
-        "page_views": engagement.get('page_views', 0),
-        "sessions": engagement.get('sessions', 0)
+        "page_views": engagement.get("page_views", 0),
+        "sessions": engagement.get("sessions", 0),
     }
 
-    logger.info(f"[METRICS] User {user['id']} - Segment: {segment}, Revenue: ${net_revenue:.2f}")
 
-    return metrics
-
-
-# ============================================================================
-# Transformation Tasks - Process and combine data
-# ============================================================================
-
-@app.task
-async def transform_user_data(
-    ctx: TaskContext,
+def transform_and_enrich(
     user_data: dict,
     transaction_data: dict,
-    engagement_data: dict
+    engagement_data: dict,
 ) -> dict:
-    """
-    Transform and combine data from multiple sources.
-
-    This demonstrates combining parallel data sources and enriching each user.
-
-    Args:
-        user_data: Results from fetch_user_data
-        transaction_data: Results from fetch_transaction_data
-        engagement_data: Results from fetch_engagement_data
-
-    Returns:
-        Dictionary with enriched user profiles
-    """
-    logger.info("[TRANSFORM] Combining data from multiple sources")
-
+    """Combine multi-source records and enrich every user in-process."""
     users = user_data.get("data", [])
     transactions = transaction_data.get("data", [])
-    engagement_list = engagement_data.get("data", [])
+    engagement_map = {e["user_id"]: e for e in engagement_data.get("data", [])}
 
-    # Create engagement lookup
-    engagement_map = {e['user_id']: e for e in engagement_list}
-
-    # Process each user with all their data
-    logger.info(f"[TRANSFORM] Processing {len(users)} users with enrichment")
-
+    logger.info("[TRANSFORM] Enriching %d user profiles", len(users))
     enriched_users = []
     for user in users:
-        # Get user's engagement data
-        user_engagement = engagement_map.get(user['id'], {})
+        user_engagement = engagement_map.get(user["id"], {})
+        metrics = calculate_user_metrics(user, transactions, user_engagement)
+        metrics["geo"] = enrich_with_geo_data(user.get("email", f"{user['id']}@example.com"))
+        enriched_users.append(metrics)
 
-        # Calculate metrics for this user
-        user_metrics = await ctx.run(
-            calculate_user_metrics, user, transactions, user_engagement
-        )
-
-        # Enrich with geo data
-        user_email = user.get('email', f"{user['id']}@example.com")
-        geo_data = await ctx.run(enrich_with_geo_data, user_email)
-        user_metrics['geo'] = geo_data
-
-        enriched_users.append(user_metrics)
-
-    logger.info(f"[TRANSFORM] Enriched {len(enriched_users)} user profiles")
-
-    return {
-        "success": True,
-        "count": len(enriched_users),
-        "data": enriched_users
-    }
+    return {"success": True, "count": len(enriched_users), "data": enriched_users}
 
 
-# ============================================================================
-# Aggregation Tasks - Generate insights
-# ============================================================================
-
-@app.task
-def aggregate_insights(ctx: TaskContext, enriched_data: dict) -> dict:
-    """
-    Generate aggregate insights from enriched user data.
-
-    Args:
-        enriched_data: Results from transform_user_data
-
-    Returns:
-        Dictionary with aggregated insights
-    """
-    logger.info("[AGGREGATE] Generating insights from enriched data")
-
+def aggregate_insights(enriched_data: dict) -> dict:
+    """Compute segment, revenue, engagement, and geographic insights."""
     users = enriched_data.get("data", [])
-
+    generated_at = datetime.now(timezone.utc).isoformat()
     if not users:
-        return {"success": False, "error": "No data to aggregate"}
+        return {"success": False, "error": "No data to aggregate", "generated_at": generated_at}
 
-    # Segment distribution
-    segments = {}
+    segments: dict[str, int] = {}
+    countries: dict[str, int] = {}
     for user in users:
-        segment = user['segment']
-        segments[segment] = segments.get(segment, 0) + 1
-
-    # Revenue metrics
-    total_revenue = sum(u['net_revenue'] for u in users)
-    avg_revenue = total_revenue / len(users) if users else 0
-
-    # Engagement metrics
-    avg_engagement = sum(u['engagement_score'] for u in users) / len(users) if users else 0
-
-    # Geographic distribution
-    countries = {}
-    for user in users:
-        country = user.get('geo', {}).get('country', 'Unknown')
+        segments[user["segment"]] = segments.get(user["segment"], 0) + 1
+        country = user.get("geo", {}).get("country", "Unknown")
         countries[country] = countries.get(country, 0) + 1
 
-    # Top users by revenue
-    top_users = sorted(users, key=lambda u: u['net_revenue'], reverse=True)[:5]
+    total_revenue = sum(u["net_revenue"] for u in users)
+    avg_revenue = total_revenue / len(users)
+    avg_engagement = sum(u["engagement_score"] for u in users) / len(users)
+    top_users = sorted(users, key=lambda u: u["net_revenue"], reverse=True)[:5]
 
     insights = {
         "total_users": len(users),
@@ -376,127 +251,75 @@ def aggregate_insights(ctx: TaskContext, enriched_data: dict) -> dict:
             "total": round(total_revenue, 2),
             "average_per_user": round(avg_revenue, 2),
             "top_users": [
-                {"name": u['name'], "revenue": u['net_revenue'], "segment": u['segment']}
+                {"name": u["name"], "revenue": u["net_revenue"], "segment": u["segment"]}
                 for u in top_users
-            ]
+            ],
         },
         "engagement": {
             "average_score": round(avg_engagement, 2),
-            "total_page_views": sum(u['page_views'] for u in users),
-            "total_sessions": sum(u['sessions'] for u in users)
+            "total_page_views": sum(u["page_views"] for u in users),
+            "total_sessions": sum(u["sessions"] for u in users),
         },
         "geographic_distribution": countries,
-        "generated_at": datetime.now().isoformat()
+        "generated_at": generated_at,
     }
-
-    logger.info(f"[AGGREGATE] Insights generated: {len(users)} users, ${total_revenue:.2f} revenue")
-    logger.info(f"[AGGREGATE] Segments: {segments}")
-    logger.info(f"[AGGREGATE] Countries: {countries}")
-
+    logger.info("[AGGREGATE] Insights generated for %d users ($%.2f)", len(users), total_revenue)
     return insights
 
 
 # ============================================================================
-# Main Pipeline Orchestrator
+# Durable Flow (orchestrates parallel Task fan-out + checkpointed Steps)
 # ============================================================================
 
-@app.task
-async def run_data_pipeline(ctx: TaskContext, user_ids: list[str]) -> dict:
-    """
-    Execute the complete data pipeline.
 
-    Pipeline stages:
-    1. Extract: Fetch data from multiple sources in parallel
-    2. Transform: Combine and enrich data
-    3. Load: Aggregate insights and prepare for consumption
-
-    This demonstrates:
-    - Parallel data extraction from multiple sources
-    - Sequential transformation stages
-    - Complex data flow between tasks
-    - Comprehensive orchestration
-
-    Args:
-        user_ids: List of user IDs to process
-
-    Returns:
-        Dictionary with complete pipeline results
-    """
-    logger.info("=" * 80)
-    logger.info("[PIPELINE] Starting Data Pipeline")
-    logger.info(f"[PIPELINE] Processing {len(user_ids)} users")
-    logger.info("=" * 80)
+@app.flow
+async def run_data_pipeline(ctx: FlowContext, user_ids: list[str]) -> dict:
+    """Durable data pipeline combining parallel Task extraction with checkpointed Steps."""
+    logger.info("[PIPELINE] Starting data pipeline flow for %d users", len(user_ids))
 
     try:
-        # Stage 1: EXTRACT - Fetch from all sources in parallel
-        logger.info("[PIPELINE] Stage 1/3: EXTRACT (parallel)")
-        user_task = ctx.run(fetch_user_data, user_ids)
-        transaction_task = ctx.run(fetch_transaction_data, user_ids)
-        engagement_task = ctx.run(fetch_engagement_data, user_ids)
+        # Stage 1: Parallel extraction across isolated task compute via ctx.invoke.
+        extracted = await ctx.invoke(extract_all_sources, user_ids)
+        user_data = extracted["user_data"]
+        transaction_data = extracted["transaction_data"]
+        engagement_data = extracted["engagement_data"]
 
-        # Wait for all extractions to complete
-        user_data, transaction_data, engagement_data = await asyncio.gather(
-            user_task, transaction_task, engagement_task
-        )
-
-        logger.info(f"[PIPELINE] Extracted: {user_data['count']} users, "
-                   f"{transaction_data['count']} transactions, "
-                   f"{engagement_data['count']} engagement records")
-
-        # Stage 2: TRANSFORM - Combine and enrich
-        logger.info("[PIPELINE] Stage 2/3: TRANSFORM")
-        enriched_data = await ctx.run(
-            transform_user_data,
+        # Stage 2: Transform & enrich in a checkpointed inline step.
+        enriched_data = await ctx.step(
+            "transform_and_enrich",
+            transform_and_enrich,
             user_data,
             transaction_data,
-            engagement_data
+            engagement_data,
+            retry=STEP_RETRY,
         )
 
-        logger.info(f"[PIPELINE] Enriched {enriched_data['count']} user profiles")
+        # Stage 3: Aggregate insights in a checkpointed inline step.
+        insights = await ctx.step(
+            "aggregate_insights",
+            aggregate_insights,
+            enriched_data,
+            retry=STEP_RETRY,
+        )
+    except StepError as error:
+        logger.error("[PIPELINE] Pipeline stage failed: %s", error)
+        return {"status": "failed", "error": str(error)}
 
-        # Stage 3: LOAD - Generate insights
-        logger.info("[PIPELINE] Stage 3/3: AGGREGATE")
-        insights = await ctx.run(aggregate_insights, enriched_data)
-
-        logger.info("[PIPELINE] Insights generated successfully")
-
-        # Build final result
-        pipeline_result = {
-            "status": "success",
-            "user_count": len(user_ids),
-            "stages": {
-                "extract": {
-                    "users": user_data['count'],
-                    "transactions": transaction_data['count'],
-                    "engagement": engagement_data['count']
-                },
-                "transform": {
-                    "enriched_users": enriched_data['count']
-                },
-                "aggregate": {
-                    "insights": insights
-                }
+    return {
+        "status": "success",
+        "user_count": len(user_ids),
+        "stages": {
+            "extract": {
+                "users": user_data["count"],
+                "transactions": transaction_data["count"],
+                "engagement": engagement_data["count"],
             },
-            "insights": insights,
-            "completed_at": datetime.now().isoformat()
-        }
-
-        logger.info("=" * 80)
-        logger.info("[PIPELINE] Data Pipeline Complete!")
-        logger.info(f"[PIPELINE] Total Users: {len(user_ids)}")
-        logger.info(f"[PIPELINE] Total Revenue: ${insights['revenue']['total']}")
-        logger.info(f"[PIPELINE] Segments: {insights['segment_distribution']}")
-        logger.info("=" * 80)
-
-        return pipeline_result
-
-    except Exception as e:
-        logger.error(f"[PIPELINE] Pipeline failed: {e}")
-        return {
-            "status": "failed",
-            "error": str(e),
-            "failed_at": datetime.now().isoformat()
-        }
+            "transform": {"enriched_users": enriched_data["count"]},
+            "aggregate": {"insights": insights},
+        },
+        "insights": insights,
+        "completed_at": insights["generated_at"],
+    }
 
 
 if __name__ == "__main__":

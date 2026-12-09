@@ -3,7 +3,7 @@
 # after scaffolding. You can safely ignore it when using this example directly.
 
 name: ETL Job
-description: CSV extract, record validation, and statistics with batch subtasks
+description: Durable 3-stage CSV ETL flow (extract, transform, load) with checkpointed steps and per-step retries
 
 workflowsRoot: .
 
@@ -13,12 +13,14 @@ renderStartCommand: python main.py
 nextSteps:
   - label: Enter your project directory
     command: cd {{dir}}
-  - label: Start your local task server
+  - label: Start your local dev server
     command: render workflows dev -- {{startCommand}}
-    hint: This runs your workflow service locally, allowing you to view and run tasks without deploying to Render.
-  - label: Run the ETL pipeline locally (in another terminal)
+    hint: Requires Render CLI 2.37.0+ to run durable flows locally without deploying to Render.
+  - label: List your registered flows (in another terminal)
+    command: render workflows flows list --local
+  - label: Run the ETL flow locally
     command: "render workflows tasks runs start run_etl_pipeline --local --input='[\"sample_data.csv\"]'"
-    hint: This runs Extract → Transform → Load against the included sample_data.csv, which contains both valid and invalid records.
+    hint: Runs Extract -> Transform -> Load as checkpointed steps against sample_data.csv. Pass ["sample_data.csv", true] to observe load_statistics retrying and StepError handling without re-extracting.
   - label: Deploy your workflow service to Render
     hint: |
       To deploy this workflow to Render, first push this code to a remote repository. Then, create a workflow service from your Render Dashboard, connect it to your repository, and provide the following build and start commands:

@@ -11,6 +11,8 @@ A chat app where each turn of a conversation runs as a Render Workflows task: a 
 - Finishing interrupted turns after the API restarts, for example during a deploy
 - Returning errors a retry can't fix as results instead of raising
 
+> **Why a Task (not a Flow)?** Each user message dispatches a single self-contained agent turn (`run_turn`) backed by Postgres conversation state, so a standalone Task gives minimal latency and straightforward 202 dispatch. For multi-step or multi-turn orchestration inside one durable run, see [openai-agent](../openai-agent/).
+
 ## How a turn works
 
 ```

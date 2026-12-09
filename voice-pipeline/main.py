@@ -1,10 +1,13 @@
 """
-Voice pipeline on Render Workflows
+Voice pipeline on Render Workflows (Durable Flow)
 
-A support line that answers a recorded voice message. Speech-to-text, the
-LLM reply and text-to-speech each run as their own task, so each step retries
-on its own and shows up as its own run in the Dashboard. An orchestrator task
-chains them and returns the transcript, the reply text and the reply audio.
+A support line that answers a recorded voice message. Speech-to-text, the LLM
+reply, and text-to-speech each run as a checkpointed inline step (`ctx.step`)
+inside the `handle_voice_message` durable flow (`@app.flow`).
+
+Each stage has its own retry policy: if text-to-speech fails on attempt 1, only
+`synthesize` retries. If the worker restarts mid-run, `transcribe` and `reply`
+return their recorded results instead of calling OpenAI again.
 
 This is a batch pipeline: one recorded message in, one spoken reply out. It
 isn't built for live, back-and-forth calls.
@@ -16,7 +19,7 @@ import logging
 import os
 
 from openai import APIStatusError, AsyncOpenAI
-from render import Retry, TaskContext, Workflows
+from render import FlowContext, Retry, Workflows
 
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
@@ -30,18 +33,15 @@ LLM_MODEL = os.getenv("OPENAI_MODEL", "gpt-6.2-sol")
 TTS_MODEL = os.getenv("OPENAI_TTS_MODEL", "gpt-audio-1.5")
 TTS_VOICE = os.getenv("OPENAI_TTS_VOICE", "marin")
 
-# Audio moves between tasks as base64 text inside the task arguments. Render
-# caps the combined arguments of a task run at 4 MB, and base64 adds a third,
-# so this keeps the raw audio well under that cap (about 2.5 minutes of
-# 128 kbps MP3).
+# Audio travels as base64 inside flow input/step results. Keep raw audio under
+# 2.5 MB (about 2.5 minutes of 128 kbps MP3) to stay comfortably under limits.
 MAX_AUDIO_BYTES = 2_500_000
 
 # OpenAI errors that mean the request itself is wrong: unknown model, bad key,
-# unreadable audio. A retry can't fix them, so the tasks return them as a
-# result instead of raising.
+# unreadable audio. A retry can't fix them, so steps return them as results
+# instead of raising.
 PERMANENT_ERROR_STATUSES = {400, 401, 403, 404, 422}
 
-# Content types for the audio formats this example sends to transcription.
 AUDIO_CONTENT_TYPES = {
     "mp3": "audio/mpeg",
     "wav": "audio/wav",
@@ -50,6 +50,9 @@ AUDIO_CONTENT_TYPES = {
     "webm": "audio/webm",
     "flac": "audio/flac",
 }
+
+# Inline steps default to 0 retries; configure explicit retries for OpenAI calls.
+OPENAI_RETRY = Retry(max_retries=2, wait_duration_ms=1000, backoff_scaling=2)
 
 app = Workflows()
 
@@ -100,7 +103,7 @@ def openai_client() -> AsyncOpenAI | None:
     api_key = os.getenv("OPENAI_API_KEY")
     if not api_key:
         return None
-    # Render retries these tasks, so turn off the OpenAI client's own retries
+    # Render retries each step, so turn off the OpenAI client's own retries
     # to keep one retry policy in charge.
     return AsyncOpenAI(api_key=api_key, max_retries=0)
 
@@ -113,16 +116,11 @@ def permanent_error(e: APIStatusError) -> dict | None:
 
 
 # ============================================================================
-# Leaf tasks. Each one calls OpenAI once, so each retries on its own: a failed
-# text-to-speech call reruns only text-to-speech, not the whole pipeline.
+# Plain async step functions (run inline via ctx.step with per-step retries)
 # ============================================================================
 
 
-@app.task(
-    retry=Retry(max_retries=2, wait_duration_ms=1000, backoff_scaling=2),
-    timeout_seconds=120,
-)
-async def transcribe(ctx: TaskContext, audio_base64: str, audio_format: str = "mp3") -> dict:
+async def transcribe(audio_base64: str, audio_format: str = "mp3") -> dict:
     """Speech-to-text: turn base64-encoded audio into text."""
     try:
         audio = base64.b64decode(audio_base64, validate=True)
@@ -139,7 +137,7 @@ async def transcribe(ctx: TaskContext, audio_base64: str, audio_format: str = "m
     if client is None:
         return {"error": "OPENAI_API_KEY is not set"}
 
-    logger.info(f"[STT] {len(audio)} bytes of {audio_format} with {STT_MODEL}")
+    logger.info("[STT] %d bytes of %s with %s", len(audio), audio_format, STT_MODEL)
     try:
         result = await client.audio.transcriptions.create(
             model=STT_MODEL,
@@ -147,28 +145,26 @@ async def transcribe(ctx: TaskContext, audio_base64: str, audio_format: str = "m
         )
     except APIStatusError as e:
         if error := permanent_error(e):
-            logger.error(f"[STT] {error['error']}, not retrying")
+            logger.error("[STT] %s, not retrying", error["error"])
             return error
         raise
+    finally:
+        await client.close()
 
     text = result.text.strip()
     if not text:
         return {"error": "No speech found in the audio"}
-    logger.info(f"[STT] {text!r}")
+    logger.info("[STT] %r", text)
     return {"text": text}
 
 
-@app.task(
-    retry=Retry(max_retries=2, wait_duration_ms=1000, backoff_scaling=2),
-    timeout_seconds=120,
-)
-async def reply(ctx: TaskContext, transcript: str) -> dict:
+async def reply(transcript: str) -> dict:
     """LLM: write the support agent's answer to the caller."""
     client = openai_client()
     if client is None:
         return {"error": "OPENAI_API_KEY is not set"}
 
-    logger.info(f"[LLM] Replying with {LLM_MODEL}")
+    logger.info("[LLM] Replying with %s", LLM_MODEL)
     try:
         response = await client.responses.create(
             model=LLM_MODEL,
@@ -177,23 +173,21 @@ async def reply(ctx: TaskContext, transcript: str) -> dict:
         )
     except APIStatusError as e:
         if error := permanent_error(e):
-            logger.error(f"[LLM] {error['error']}, not retrying")
+            logger.error("[LLM] %s, not retrying", error["error"])
             return error
         raise
+    finally:
+        await client.close()
 
     text = response.output_text.strip()
     if not text:
-        # An empty answer is worth one more try, so raise and let Render retry.
+        # An empty answer is worth one more try, so raise and let the step retry.
         raise RuntimeError("The model returned an empty reply")
-    logger.info(f"[LLM] {text!r}")
+    logger.info("[LLM] %r", text)
     return {"text": text}
 
 
-@app.task(
-    retry=Retry(max_retries=2, wait_duration_ms=1000, backoff_scaling=2),
-    timeout_seconds=120,
-)
-async def synthesize(ctx: TaskContext, text: str, voice: str | None = None) -> dict:
+async def synthesize(text: str, voice: str | None = None) -> dict:
     """Text-to-speech: read the text aloud and return base64-encoded MP3."""
     if not text.strip():
         return {"error": "There's no text to speak"}
@@ -202,13 +196,13 @@ async def synthesize(ctx: TaskContext, text: str, voice: str | None = None) -> d
     if client is None:
         return {"error": "OPENAI_API_KEY is not set"}
 
-    voice = voice or TTS_VOICE
-    logger.info(f"[TTS] {len(text)} characters with {TTS_MODEL} ({voice})")
+    chosen_voice = voice or TTS_VOICE
+    logger.info("[TTS] %d characters with %s (%s)", len(text), TTS_MODEL, chosen_voice)
     try:
         response = await client.chat.completions.create(
             model=TTS_MODEL,
             modalities=["text", "audio"],
-            audio={"voice": voice, "format": "mp3"},
+            audio={"voice": chosen_voice, "format": "mp3"},
             messages=[
                 {"role": "system", "content": SPEAK_INSTRUCTIONS},
                 {"role": "user", "content": f"<script>{text}</script>"},
@@ -216,45 +210,46 @@ async def synthesize(ctx: TaskContext, text: str, voice: str | None = None) -> d
         )
     except APIStatusError as e:
         if error := permanent_error(e):
-            logger.error(f"[TTS] {error['error']}, not retrying")
+            logger.error("[TTS] %s, not retrying", error["error"])
             return error
         raise
+    finally:
+        await client.close()
 
     audio = response.choices[0].message.audio
     if audio is None or not audio.data:
         raise RuntimeError("The model returned no audio")
-    logger.info(f"[TTS] {len(audio.data)} base64 characters of mp3")
-    # spoken_text is the model's transcript of the audio it produced, so you
-    # can check it read the script and didn't answer it.
+    logger.info("[TTS] %d base64 characters of mp3", len(audio.data))
     return {"audio_base64": audio.data, "audio_format": "mp3", "spoken_text": audio.transcript}
 
 
 # ============================================================================
-# Orchestrator
+# Durable Flow
 # ============================================================================
 
 
-# handle_voice_message only chains the other tasks, so it doesn't retry: a
-# retry would rerun every step, including the ones that already succeeded.
-# Each step retries on its own.
-@app.task(
-    retry=Retry(max_retries=0, wait_duration_ms=1000, backoff_scaling=1.5),
-    timeout_seconds=600,
-)
+@app.flow
 async def handle_voice_message(
-    ctx: TaskContext, audio_base64: str, audio_format: str = "mp3"
+    ctx: FlowContext,
+    audio_base64: str,
+    audio_format: str = "mp3",
 ) -> dict:
-    """Answer a voice message: speech-to-text, then the LLM reply, then text-to-speech."""
-    # ctx.run starts each step as its own task run and waits for its result.
-    heard = await ctx.run(transcribe, audio_base64, audio_format)
+    """Answer a voice message: speech-to-text -> LLM reply -> text-to-speech.
+
+    Each stage is checkpointed with `ctx.step`, so a failed TTS attempt retries
+    only `synthesize` and an infrastructure replay reuses completed stage outputs.
+    """
+    heard = await ctx.step(
+        "transcribe", transcribe, audio_base64, audio_format, retry=OPENAI_RETRY
+    )
     if "error" in heard:
         return {"stage": "transcribe", "error": heard["error"]}
 
-    answer = await ctx.run(reply, heard["text"])
+    answer = await ctx.step("reply", reply, heard["text"], retry=OPENAI_RETRY)
     if "error" in answer:
         return {"stage": "reply", "transcript": heard["text"], "error": answer["error"]}
 
-    speech = await ctx.run(synthesize, answer["text"])
+    speech = await ctx.step("synthesize", synthesize, answer["text"], retry=OPENAI_RETRY)
     if "error" in speech:
         return {
             "stage": "synthesize",

@@ -13,6 +13,8 @@ Moderate user-generated posts (text plus an optional image) with the OpenAI mode
 
 `posts.json` holds six synthetic posts from made-up users. The text is mild on purpose: an idiom, a heated opinion, a joking threat and a plain insult are enough to show all three decisions.
 
+> **Why a Task (not a Flow)?** Batch moderation fans out independent per-post evaluations in parallel via `ctx.run` and a concurrency semaphore, with each post isolated in its own task run.
+
 ## Task tree
 
 ```
