@@ -17,17 +17,17 @@ Render Workflows support both Python and TypeScript. This repo contains Python e
 | Example | Use Case | Key Patterns | Extra Dependencies |
 |---------|----------|--------------|-------------------|
 | [**Hello World**](./hello-world/) | Learn workflow basics with Flows, Steps, and Tasks | Durable flow (`@app.flow`), `ctx.step`, `ctx.invoke`, per-step retries, parallel `ctx.run` fan-out | None |
-| [**ETL Job**](./etl-job/) | Process CSV data with validation and statistics | Subtasks, sequential processing, batch operations, data validation | None |
-| [**OpenAI Agent Loop**](./openai-agent/) | Customer support agent whose loop runs as workflow tasks | Tool calling, nested subtasks (3 levels deep), stateful workflows, dynamic orchestration | `openai` |
+| [**ETL Job**](./etl-job/) | Process CSV data with validation and statistics as a durable flow | `@app.flow`, 3 checkpointed `ctx.step` stages, per-step retries, catchable `StepError` | None |
+| [**OpenAI Agent Loop**](./openai-agent/) | Customer support agent whose loop runs as a durable flow | `@app.flow`, checkpointed `ctx.step` per LLM & tool call, idempotent refund key, `StepError` handling | `openai` |
 | [**File Processing**](./file-processing/) | Import help center documents from CSV, JSON, and text files | Parallel execution with `asyncio.gather()`, multi-format handling, aggregation | None |
-| [**Data Pipeline**](./data-pipeline/) | Multi-source customer analytics pipeline | Parallel extraction, data enrichment, combining parallel + sequential patterns | `httpx` |
+| [**Data Pipeline**](./data-pipeline/) | Multi-source customer analytics hybrid Flow + Task pipeline | `@app.flow` + `ctx.invoke` to parallel `ctx.run` extraction task, checkpointed `ctx.step` transform & aggregate | `httpx` |
 | [**File Analyzer**](./file-analyzer/) | API service calling workflow tasks for file analysis | Client SDK + Task SDK, workflow slugs, service separation, FastAPI integration | `fastapi`, `uvicorn` |
 | [**OpenAI Agents SDK**](./openai-agents-sdk/) | Support-ticket triage agent with handoffs | Agents SDK inside a task, fan-out per ticket, typed results, retry only the model task | `openai-agents` |
 | [**Sandbox Fan-out**](./sandbox-fanout/) | Run untrusted jobs in parallel, one Render Sandbox per job | Sandboxes from a task, deny-all networking, retry in a new sandbox, capped fan-out, cleanup in `finally` | None (`render` only) |
 | [**Batch OCR**](./batch-ocr/) | OCR over many scanned PDFs with Tesseract and Poppler | Docker-based workflow service, per-task compute plans, fan-out in chunks, error classification | `httpx`, Tesseract, Poppler |
-| [**Voice Pipeline**](./voice-pipeline/) | Answer a recorded voice message with STT, an LLM and TTS | One task per step, chaining with `ctx.run`, audio passed as base64 under the 4 MB argument cap, retry each step and not the orchestrator | `openai` |
+| [**Voice Pipeline**](./voice-pipeline/) | Answer a recorded voice message with STT, an LLM and TTS as a durable flow | `@app.flow` with checkpointed `ctx.step` stages (`transcribe`, `reply`, `synthesize`), per-step retries, `run_flow` client | `openai` |
 | [**Web Service API**](./web-service-api/) | The smallest correct web service in front of a workflow | Start a task from an API and return 202, idempotency keys, read status and result by run ID, 400 for bad input | `fastapi`, `uvicorn` |
-| [**Idempotent Side Effects**](./idempotent-side-effects/) | Retry an LLM call without repeating a refund credit | Separate tasks for the model call and the side effect, idempotency keys from business input, `ON CONFLICT DO NOTHING`, an injected failure to watch the retry | `openai`, `psycopg` |
+| [**Idempotent Side Effects**](./idempotent-side-effects/) | Retry an LLM step or crash mid-flow without repeating a refund credit | `@app.flow` with separate `ctx.step` stages, business idempotency keys, Postgres `ON CONFLICT DO NOTHING`, injected post-write failure | `openai`, `psycopg` |
 | [**Order Saga**](./order-saga/) | Checkout that refunds and releases stock when a later step fails | Flows with checkpointed steps, replay after a crash, compensating steps, idempotency keys | None |
 | [**Browser Screenshots**](./browser-screenshots/) | Check many web pages with headless Chromium | Playwright on the native runtime, fan-out with a concurrency cap, retries per URL, small outputs | `playwright` |
 | [**Monte Carlo**](./monte-carlo/) | Price an option with tens of millions of simulated paths | Fan-out across `8c-32g` task runs, a process pool per run, reproducible seeds, map-reduce with a confidence interval | `numpy` |
@@ -59,25 +59,23 @@ If you're new to Render Workflows, start here. No CSV files, no APIs, no databas
 
 ### 2. ETL Job
 
-Complete Extract, Transform, Load pipeline — process customer data from CSV files with validation, cleaning, and statistical analysis.
+Durable 3-stage Extract, Transform, Load flow — process customer signup data from CSV files with checkpointed steps and per-step retries.
 
-- CSV data extraction with retry logic
-- Record validation and error tracking
-- Batch processing with subtasks
-- Statistical aggregation
-- Comprehensive error handling
+- `@app.flow` (`run_etl_pipeline`) chaining `extract_csv` → `transform_records` → `load_statistics`
+- Explicit per-step `Retry` policies so a failing stage retries without re-extracting
+- In-process batch validation with valid/invalid record tracking
+- Catchable `StepError` handling preserving earlier stage results
 
 [View ETL Job Example →](./etl-job/)
 
 ### 3. OpenAI Agent Loop
 
-Intelligent conversational agent — a customer support bot that can answer questions, look up orders, and process refunds.
+Durable customer support agent built on the OpenAI Responses API where every model call and tool call is a checkpointed `ctx.step`.
 
-- Multi-turn conversations with context
-- Dynamic tool/function calling
-- Stateful workflow management
+- `@app.flow` (`agent_turn` and `multi_turn_conversation`) with checkpointed LLM rounds and tool steps
+- Read-only tools and OpenAI calls retry transient failures; `process_refund` keeps 0 retries with a business idempotency key
+- Catchable `StepError` handling for failed tool steps
 - Integration with the OpenAI Responses API (model set by `OPENAI_MODEL`)
-- Extensible tool framework
 
 [View OpenAI Agent Loop Example →](./openai-agent/)
 
@@ -89,13 +87,11 @@ Import FAQ rows, CMS articles, and text guides into a single collection. Start w
 
 ### 5. Data Pipeline
 
-Multi-source data pipeline — build customer analytics by combining data from user service, transaction service, and analytics platform.
+Hybrid Flow + Task customer analytics pipeline — combines a durable `@app.flow` with parallel multi-source extraction via `ctx.invoke`.
 
-- Multi-source parallel extraction
-- Data enrichment with external APIs
-- Complex transformations
-- User segmentation
-- Aggregate insights generation
+- `ctx.invoke(extract_all_sources)` fans out `fetch_user_data`, `fetch_transaction_data`, and `fetch_engagement_data` in parallel via `ctx.run` + `asyncio.gather`
+- Checkpointed `ctx.step("transform_and_enrich")` computes per-user metrics and geo enrichment
+- Checkpointed `ctx.step("aggregate_insights")` computes revenue, segment, and engagement insights
 
 [View Data Pipeline Example →](./data-pipeline/)
 
@@ -122,7 +118,7 @@ Run an agent built with the OpenAI Agents SDK as a workflow task: a support-tick
 - One task run per ticket with `ctx.run` and `asyncio.gather`
 - Errors a retry can't fix returned as results instead of raised
 
-The SDK runs the agent loop inside a single task. Compare with OpenAI Agent, where every model call and tool call is its own task.
+The SDK runs the agent loop inside a single task. Compare with OpenAI Agent, where every model call and tool call is its own checkpointed step inside a durable flow.
 
 [View OpenAI Agents SDK Example →](./openai-agents-sdk/)
 
@@ -151,12 +147,12 @@ Read the text out of many scanned PDFs, one task run per document, on a workflow
 
 ### 10. Voice Pipeline
 
-Answer a recorded voice message: speech-to-text, a support agent's reply, and text-to-speech, each running as its own task.
+Answer a recorded voice message inside a durable flow: speech-to-text, a support agent's reply, and text-to-speech, each running as a checkpointed `ctx.step`.
 
-- One task per step (`transcribe`, `reply`, `synthesize`), chained by an orchestrator with `ctx.run`
-- Audio passed between tasks as base64, sized to stay under the 4 MB argument cap
-- Each step retries on its own; the orchestrator doesn't retry
-- A sample voice message and a client script that saves the spoken reply
+- `@app.flow` (`handle_voice_message`) chaining `transcribe`, `reply`, and `synthesize` via `ctx.step`
+- Per-step retry policies so a failed text-to-speech call retries only `synthesize` without re-calling STT or the LLM
+- Completed stages replay from checkpoints after worker restarts
+- A sample voice message and a `run_flow` client script that saves the spoken reply
 
 [View Voice Pipeline Example →](./voice-pipeline/)
 
@@ -173,12 +169,12 @@ The smallest correct way to put a web service in front of a workflow: a FastAPI 
 
 ### 12. Idempotent Side Effects
 
-A refund flow that drafts its decision with OpenAI and then issues a refund credit exactly once, even when the task that issues it fails after the write and Render retries it.
+A durable refund flow (`@app.flow` + `ctx.step`) that drafts its decision with OpenAI and issues a refund credit in Postgres exactly once, even when `issue_credit` fails right after writing and retries.
 
-- The model call and the side effect are separate tasks with their own retries
-- The idempotency key comes from the account and order, not the run or attempt
+- `draft_refund` and `issue_credit` are separate checkpointed `ctx.step` calls with independent retries
+- The idempotency key comes from the account and order, guarding at-least-once replays and retries
 - Postgres `INSERT ... ON CONFLICT DO NOTHING` on that key, plus the same key for providers like Stripe
-- A switch that fails the credit task once, right after the write, to watch the retry skip it
+- A switch that fails `issue_credit` once right after the write so you can watch the step retry skip it
 
 [View Idempotent Side Effects Example →](./idempotent-side-effects/)
 
@@ -306,7 +302,7 @@ Run an agent built with the Claude Agent SDK as a workflow task: a support-ticke
 - One task run per ticket with `ctx.run` and `asyncio.gather`
 - Errors a retry can't fix returned as results instead of raised
 
-The SDK runs the agent loop inside a single task. Compare with OpenAI Agent, where every model call and tool call is its own task.
+The SDK runs the agent loop inside a single task. Compare with OpenAI Agent, where every model call and tool call is its own checkpointed step inside a durable flow.
 
 [View Claude Agent SDK Example →](./claude-agent-sdk/)
 
