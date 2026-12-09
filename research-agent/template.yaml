@@ -1,0 +1,31 @@
+# This file is used by `render workflows init` to scaffold new projects.
+# It tells the CLI how to display this template and what instructions to show
+# after scaffolding. You can safely ignore it when using this example directly.
+
+name: Research Agent
+description: Zero-key durable flow combining ctx.step, ctx.sleep, ctx.invoke, and catchable StepError fallback
+
+workflowsRoot: .
+
+renderBuildCommand: pip install -r requirements.txt
+renderStartCommand: python main.py
+
+nextSteps:
+  - label: Enter your project directory
+    command: cd {{dir}}
+  - label: Start your local dev server
+    command: render workflows dev -- {{startCommand}}
+    hint: Requires Render CLI 2.42.0+ to run flows with ctx.sleep and ctx.invoke locally. No API keys needed.
+  - label: Confirm the flow and task are registered (in another terminal)
+    command: render workflows flows list --local
+  - label: Run the research_agent flow locally
+    command: "render workflows tasks runs start research_agent --local --input='[\"render workflows\"]'"
+    hint: Runs search_docs -> durable 10s sleep -> analyze_sources task -> synthesize. Pass ["render workflows", true] to test the StepError fallback path.
+  - label: Or run it from the Python SDK client
+    command: RENDER_USE_LOCAL_DEV=true python client.py "render workflows"
+  - label: Deploy your workflow service to Render
+    hint: |
+      To deploy this workflow to Render, first push this code to a remote repository. Then, create a workflow service from your Render Dashboard, connect it to your repository, and provide the following build and start commands:
+      • Build command: {{renderBuildCommand}}
+      • Start command: {{renderStartCommand}}
+      No environment variables are needed to run the zero-key demo. Add OPENAI_API_KEY or ANTHROPIC_API_KEY when you're ready to wire in a real LLM call.

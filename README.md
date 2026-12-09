@@ -10,13 +10,13 @@ Render Workflows support both Python and TypeScript. This repo contains Python e
 
 ## Examples
 
-> **New to Workflows?** Start with Hello World — it covers the core concepts with minimal complexity.
+> **New to Workflows?** Start with [**Hello World**](./hello-world/) for Flow + Task basics, or [**Research Agent**](./research-agent/) for a zero-key tour of `ctx.step`, `ctx.sleep`, `ctx.invoke`, and `StepError` fallback.
 
 ### Quick Comparison
 
 | Example | Use Case | Key Patterns | Extra Dependencies |
 |---------|----------|--------------|-------------------|
-| [**Hello World**](./hello-world/) | Learn workflow basics with simple number processing | Task definition, subtask calling with `ctx.run`, basic orchestration | None |
+| [**Hello World**](./hello-world/) | Learn workflow basics with a Flow chaining Tasks and retries | `@app.flow` (`sum_squares`), `ctx.invoke`, `@app.task`, custom `Retry` (`flip_coin`) | None |
 | [**ETL Job**](./etl-job/) | Process CSV data with validation and statistics | Subtasks, sequential processing, batch operations, data validation | None |
 | [**OpenAI Agent Loop**](./openai-agent/) | Customer support agent whose loop runs as workflow tasks | Tool calling, nested subtasks (3 levels deep), stateful workflows, dynamic orchestration | `openai` |
 | [**File Processing**](./file-processing/) | Import help center documents from CSV, JSON, and text files | Parallel execution with `asyncio.gather()`, multi-format handling, aggregation | None |
@@ -41,17 +41,16 @@ Render Workflows support both Python and TypeScript. This repo contains Python e
 | [**Claude Agent SDK**](./claude-agent-sdk/) | Support-ticket triage agent with custom tools | Agent SDK inside a task, in-process MCP tools, structured output, fan-out per ticket, retry only the model task | `claude-agent-sdk` |
 | [**AI Chat Turns**](./ai-chat-turns/) | Chat app where each turn is a workflow task | Start a task from a web service, one turn per conversation, idempotency keys, finishing turns after a restart | `openai-agents`, `fastapi`, `psycopg` |
 | [**LLM Evals**](./llm-evals/) | Compare OpenAI and Anthropic models with an LLM judge | Fan-out per model × case, per-provider concurrency cap, structured judge verdicts, scorecard | `openai`, `anthropic` |
-| [**Batch Enrichment**](./batch-enrichment/) | Enrich every row of a CSV through the OpenAI Batch API | Long wait on an external job on `flex`, idempotent submit, results joined back to rows, failed rows reported | `openai`, `pydantic` |
+| [**Batch Enrichment**](./batch-enrichment/) | Enrich every row of a CSV through the OpenAI Batch API | Durable flow with `ctx.sleep` between status checks, idempotent submit, validated results joined by row ID | `openai`, `pydantic` |
+| [**Research Agent**](./research-agent/) | Zero-key research flow combining steps, sleep, and task invocation | `@app.flow`, `ctx.step`, `ctx.sleep`, `ctx.invoke` to an isolated `@app.task`, catchable `StepError` fallback | None |
 
 ### 1. Hello World
 
-The simplest possible workflow — learn the fundamentals through simple number processing.
+The simplest possible workflow — learn the fundamentals of durable Flows, Tasks, and custom retries.
 
-- Ultra-simple task definitions
-- Clear `ctx.run` subtask examples
-- Subtasks in loops demonstration
-- Multi-step workflow orchestration
-- Heavily commented code explaining every pattern
+- Durable `@app.flow` (`sum_squares`) chaining two `calculate_square` task runs via `ctx.invoke`
+- Minimal `@app.task` definition (`calculate_square`)
+- Custom `Retry` configuration (`flip_coin`)
 
 If you're new to Render Workflows, start here. No CSV files, no APIs, no databases — just pure workflow patterns.
 
@@ -334,13 +333,22 @@ Compare models on the same dataset: every model answers every support ticket in 
 
 ### 26. Batch Enrichment
 
-Enrich every row of a CSV (industry, size bucket, one-line summary) through the OpenAI Batch API, at half the price of normal API calls, and wait for it durably on Render.
+Enrich every row of a CSV (industry, size bucket, one-line summary) through the OpenAI Batch API, at half the price of normal API calls, using a durable flow with `ctx.sleep`.
 
-- Submit, wait and collect as separate tasks with their own retry policies
-- A 24-hour wait on the `flex` plan that sleeps between status checks
+- `@app.flow` with checkpointed `ctx.step` stages (`submit_batch`, `check_batch_N`, `collect_results`)
+- Durable `ctx.sleep` between status checks so compute is released completely while waiting
 - An idempotent submit: a retry or rerun reuses the batch instead of paying twice
-- Every answer validated and joined back to its row, with failed rows reported
-
-The README compares the sleep loop with "retry until done", with numbers measured on Render.
+- Every answer validated with Pydantic and joined back to its row, with failed rows reported
 
 [View Batch Enrichment Example →](./batch-enrichment/)
+
+### 27. Research Agent
+
+A zero-key flagship starter combining every core Flows + Steps primitive in one minimal workflow.
+
+- `@app.flow` (`research_agent`) chaining `ctx.step`, `ctx.sleep("10s")`, and `ctx.invoke`
+- Isolated `@app.task` (`analyze_sources`) invoked on its own compute with its own retry policy
+- Catchable `StepError` fallback (`fallback_analysis`) when the analysis task exhausts retries
+- Client script supporting both `RENDER_USE_LOCAL_DEV=true` and deployed `run_flow`
+
+[View Research Agent Example →](./research-agent/)
