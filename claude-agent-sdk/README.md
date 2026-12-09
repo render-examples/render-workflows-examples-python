@@ -13,7 +13,7 @@ Run an agent built with the [Claude Agent SDK](https://code.claude.com/docs/en/a
 - Returning errors a retry can't fix (max turns hit, unknown model, bad or missing API key) as results instead of raising
 - Triggering the tasks from another service with the Render SDK client
 
-The SDK runs the agent loop (model calls and tool calls) inside a single task run. For an agent loop where every model call and tool call is its own task, see [openai-agent](../openai-agent/).
+The SDK runs the agent loop (model calls and tool calls) inside a single task run. For an agent loop where every model call and tool call is its own checkpointed step inside a durable flow, see [openai-agent](../openai-agent/).
 
 ## Task tree
 

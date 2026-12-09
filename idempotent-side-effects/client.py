@@ -1,8 +1,13 @@
 """
-Trigger handle_refund from another service or script.
+Trigger the handle_refund flow from another service or script.
 
-Requires RENDER_API_KEY. Set WORKFLOW_SLUG to your workflow service's slug
-(it defaults to idempotent-side-effects).
+Local dev server (no RENDER_API_KEY needed):
+    RENDER_USE_LOCAL_DEV=true python client.py
+
+Deployed Render Workflow (requires RENDER_API_KEY):
+    export RENDER_API_KEY=your-render-api-key
+    export WORKFLOW_SLUG=idempotent-side-effects
+    python client.py
 """
 
 import json
@@ -10,29 +15,37 @@ import os
 import pathlib
 
 from render import Render
+from render.client.errors import FlowRunError, TaskRunError
 
 SLUG = os.getenv("WORKFLOW_SLUG", "idempotent-side-effects")
 tickets = json.loads((pathlib.Path(__file__).parent / "tickets.json").read_text())
 ticket = tickets[0]
 
-# Render() reads RENDER_API_KEY from the environment.
+# Render() reads RENDER_API_KEY from the environment when targeting Render.
 render = Render()
 
-# The run's idempotency key comes from the ticket, the same way the credit's
-# key comes from the account and order. If this script runs again for the
-# same ticket within 24 hours (a retried webhook, a double click), Render
-# returns the first run instead of starting another one.
-for call in (1, 2):
-    run = render.workflows.run_task(
-        f"{SLUG}/handle_refund",
-        [ticket],
-        idempotency_key=f"handle_refund:{ticket['id']}",
-    )
-    print(f"Call {call}: run {run.id} ended as {run.status}")
+if os.environ.get("RENDER_USE_LOCAL_DEV") == "true":
+    # The local dev server accepts flow runs through the task-run endpoint.
+    try:
+        run = render.workflows.run_task("handle_refund", [ticket])
+    except TaskRunError as error:
+        raise SystemExit(f"Local run failed: {error}") from error
+    print(f"Local run {run.id} ended as {run.status}")
+else:
+    # The flow run's idempotency key comes from the ticket, the same way the
+    # credit's key comes from the account and order. Repeating the call within
+    # 24 hours returns the first flow run instead of starting a second one.
+    key = f"handle_refund:{ticket['id']}"
+    for call in (1, 2):
+        try:
+            run = render.workflows.run_flow(
+                f"{SLUG}/handle_refund",
+                [ticket],
+                idempotency_key=key,
+            )
+        except FlowRunError as error:
+            raise SystemExit(f"Flow run failed: {error}") from error
+        print(f"Call {call}: flow run {run.id} ended as {run.status}")
 
-if run.status != "completed":
-    raise SystemExit(f"Run {run.id} ended as {run.status}: {run.error}")
-
-# results is a list holding the task's return value.
 result = run.results[0]
 print(json.dumps(result, indent=2))

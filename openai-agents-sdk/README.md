@@ -11,7 +11,7 @@ Run an agent built with the [OpenAI Agents SDK](https://openai.github.io/openai-
 - Returning errors a retry can't fix (max turns hit, unknown model, missing API key) as results instead of raising
 - Triggering the tasks from another service with the Render SDK client
 
-The SDK runs the agent loop (model calls, tool calls, and handoffs) inside a single task run. For an agent loop where every model call and tool call is its own task, see [openai-agent](../openai-agent/).
+The SDK runs the agent loop (model calls, tool calls, and handoffs) inside a single task run. For an agent loop where every model call and tool call is its own checkpointed step inside a durable flow, see [openai-agent](../openai-agent/).
 
 ## Task tree
 

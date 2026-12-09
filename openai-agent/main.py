@@ -1,32 +1,36 @@
 """
-OpenAI Agent Workflow Example
+OpenAI Agent Durable Flow Example
 
-This example demonstrates building an intelligent agent using OpenAI's SDK with
-Render Workflows. It showcases:
-- Multi-turn conversations with context management
-- Tool/function calling for dynamic actions
-- Stateful workflows with decision trees
-- Complex agent orchestration
-- Error handling for AI operations
+A customer support agent built on the OpenAI Responses API with the plain
+`openai` package and Render Workflows Flows + Steps (`@app.flow` + `ctx.step`).
 
-Use Case: Customer support agent that can answer questions, look up information,
-and perform actions based on user requests
+Why a Flow here:
+- Every model call and every tool call runs as a checkpointed `ctx.step`.
+- If the worker crashes or a later round hits a transient OpenAI error,
+  completed rounds and tool results replay from checkpoints without re-calling
+  OpenAI or repeating earlier side effects.
+- Read-only tools and OpenAI calls configure explicit per-step retries, while
+  `process_refund` keeps 0 retries and requires a business idempotency key
+  (`refund:<order_id>`) so replays never double-refund.
+
+Contrast with `openai-agents-sdk` / `claude-agent-sdk`: use a Flow when you
+control the loop and want each LLM/tool call checkpointed; use a Task when an
+external agent framework manages the loop and you fan out one task per ticket.
 """
 
 import json
 import logging
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 
-from render import Retry, TaskContext, Workflows
+from render import FlowContext, Retry, Workflows
+from render.workflows import StepError
 
-# Configure logging
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
 logger = logging.getLogger(__name__)
 
-# OpenAI client initialization
 _openai_import_error = None
 
 try:
@@ -35,18 +39,24 @@ except ImportError as e:
     _openai_import_error = e
     logger.warning("OpenAI package not installed. Install with: pip install openai")
 
-
 # Read the model from the environment so a retired model is a config change,
 # not a code change.
 DEFAULT_MODEL = os.getenv("OPENAI_MODEL", "gpt-6.2-sol")
 
+# Inline steps default to 0 retries. Configure retries explicitly for external
+# API calls and read-only lookups; leave side effects like refunds at 0 retries.
+API_RETRY = Retry(max_retries=3, wait_duration_ms=2000, backoff_scaling=2.0)
+TOOL_RETRY = Retry(max_retries=2, wait_duration_ms=1000, backoff_scaling=2.0)
+
+app = Workflows()
+
+# In-process idempotency guard standing in for a database unique constraint or
+# payment provider Idempotency-Key header (e.g. Stripe).
+_processed_refunds: dict[str, dict] = {}
+
 
 def create_openai_client() -> "AsyncOpenAI":
-    """Create a new OpenAI client instance.
-
-    Creates a fresh client each time to avoid atexit registration issues
-    that can occur with global async clients in workflow environments.
-    """
+    """Create a fresh OpenAI client with SDK retries disabled so Render controls retries."""
     if _openai_import_error:
         raise ImportError(
             "OpenAI package not installed. Install with: pip install openai"
@@ -59,45 +69,18 @@ def create_openai_client() -> "AsyncOpenAI":
             "Please set it in your Render environment variables."
         )
 
-    # Render retries failed task runs, so turn off the client's own retries
-    # to keep one retry policy in charge.
     return AsyncOpenAI(api_key=api_key, max_retries=0)
 
 
-# Initialize Workflows app with defaults
-app = Workflows(
-    default_retry=Retry(max_retries=3, wait_duration_ms=2000, backoff_scaling=2.0),
-    default_timeout=300,
-)
-
-# Retries belong on the tasks that call outside systems: the OpenAI API and the
-# tool lookups. Tasks that only orchestrate subtasks don't retry. Retrying one
-# re-runs every subtask below it, which multiplies attempts and repeats side
-# effects, such as a refund that already went through.
-NO_RETRY = Retry(max_retries=0, wait_duration_ms=1000, backoff_scaling=1.5)
-
-
 # ============================================================================
-# Tool Functions - Actions the agent can perform
+# Plain Tool Step Functions (run inline via ctx.step)
 # ============================================================================
 
 
-@app.task
-def get_order_status(ctx: TaskContext, order_id: str) -> dict:
-    """
-    Tool: Look up order status.
+def get_order_status(order_id: str) -> dict:
+    """Tool: Look up order status by order ID."""
+    logger.info("[TOOL] Looking up order status for: %s", order_id)
 
-    In production, this would query a real database or API.
-
-    Args:
-        order_id: The order ID to look up
-
-    Returns:
-        Dictionary with order status information
-    """
-    logger.info(f"[TOOL] Looking up order status for: {order_id}")
-
-    # Simulated database lookup
     mock_orders = {
         "ORD-001": {
             "status": "shipped",
@@ -114,64 +97,51 @@ def get_order_status(ctx: TaskContext, order_id: str) -> dict:
 
     if order_id in mock_orders:
         result = mock_orders[order_id]
-        logger.info(f"[TOOL] Order {order_id} found: {result['status']}")
+        logger.info("[TOOL] Order %s found: %s", order_id, result["status"])
         return {"success": True, "order_id": order_id, **result}
-    else:
-        logger.warning(f"[TOOL] Order {order_id} not found")
-        return {"success": False, "order_id": order_id, "error": "Order not found"}
+
+    logger.warning("[TOOL] Order %s not found", order_id)
+    return {"success": False, "order_id": order_id, "error": "Order not found"}
 
 
-# A refund isn't idempotent: retrying after a failure partway through could
-# refund the order twice. Turn retries off instead of inheriting default_retry.
-@app.task(retry=NO_RETRY)
-def process_refund(ctx: TaskContext, order_id: str, reason: str) -> dict:
+def process_refund(order_id: str, reason: str, idempotency_key: str) -> dict:
+    """Tool: Process a refund with a business idempotency key.
+
+    In production, pass `idempotency_key` to your payment provider (such as
+    Stripe's `Idempotency-Key` header) or guard with a unique DB constraint so
+    an at-least-once replay after a crash can never refund the same order twice.
     """
-    Tool: Process a refund for an order.
+    logger.info(
+        "[TOOL] Processing refund for order %s (key=%s, reason=%s)",
+        order_id,
+        idempotency_key,
+        reason,
+    )
 
-    In production, this would integrate with payment systems.
+    if idempotency_key in _processed_refunds:
+        logger.info("[TOOL] Reusing recorded refund for key %s", idempotency_key)
+        return {**_processed_refunds[idempotency_key], "already_processed": True}
 
-    Args:
-        order_id: The order ID to refund
-        reason: Reason for the refund
-
-    Returns:
-        Dictionary with refund confirmation
-    """
-    logger.info(f"[TOOL] Processing refund for order: {order_id}")
-    logger.info(f"[TOOL] Refund reason: {reason}")
-
-    # Simulated refund processing
-    refund_id = f"REF-{order_id}-{datetime.now().strftime('%Y%m%d%H%M%S')}"
-
+    now = datetime.now(timezone.utc)
+    refund_id = f"REF-{order_id}-{now.strftime('%Y%m%d%H%M%S')}"
     result = {
         "success": True,
         "refund_id": refund_id,
+        "idempotency_key": idempotency_key,
         "order_id": order_id,
         "reason": reason,
-        "amount": 99.99,  # Mock amount
-        "processed_at": datetime.now().isoformat(),
+        "amount": 99.99,
+        "processed_at": now.isoformat(),
     }
-
-    logger.info(f"[TOOL] Refund processed: {refund_id}")
+    _processed_refunds[idempotency_key] = result
+    logger.info("[TOOL] Refund processed: %s", refund_id)
     return result
 
 
-@app.task
-def search_knowledge_base(ctx: TaskContext, query: str) -> dict:
-    """
-    Tool: Search the knowledge base for information.
+def search_knowledge_base(query: str) -> dict:
+    """Tool: Search the support knowledge base for help articles."""
+    logger.info("[TOOL] Searching knowledge base: %s", query)
 
-    In production, this would use vector search, Elasticsearch, etc.
-
-    Args:
-        query: The search query
-
-    Returns:
-        Dictionary with search results
-    """
-    logger.info(f"[TOOL] Searching knowledge base: {query}")
-
-    # Simulated knowledge base
     knowledge = {
         "shipping": {
             "title": "Shipping Policy",
@@ -187,28 +157,22 @@ def search_knowledge_base(ctx: TaskContext, query: str) -> dict:
         },
     }
 
-    # Simple keyword matching
     query_lower = query.lower()
-    matches = []
+    matches = [
+        article
+        for key, article in knowledge.items()
+        if key in query_lower
+        or any(word in article["content"].lower() for word in query_lower.split())
+    ]
 
-    for key, article in knowledge.items():
-        if key in query_lower or any(
-            word in article["content"].lower() for word in query_lower.split()
-        ):
-            matches.append(article)
-
-    logger.info(f"[TOOL] Found {len(matches)} knowledge base articles")
-
+    logger.info("[TOOL] Found %d knowledge base articles", len(matches))
     return {"success": True, "query": query, "results": matches, "count": len(matches)}
 
 
 # ============================================================================
-# Agent Tasks
+# OpenAI Responses API Step Function
 # ============================================================================
 
-# Tool definitions in the Responses API format. strict=True makes the model's
-# arguments always match the schema, which requires every property to be
-# listed in "required" and additionalProperties to be false.
 TOOLS = [
     {
         "type": "function",
@@ -271,48 +235,25 @@ SYSTEM_PROMPT = (
     "assist the customer."
 )
 
-# Upper bound on model -> tools -> model rounds in one turn, so a model that
-# keeps requesting tools can't loop forever.
 MAX_TOOL_ROUNDS = 5
 
-# OpenAI errors that mean the request itself is wrong: unknown model, bad key,
-# invalid input. A retry can't fix them, so call_llm_with_tools returns them as
-# a result instead of raising. Rate limits (429), server errors (5xx) and
-# network errors still raise, so Render retries them.
+# Permanent OpenAI API errors (unknown model, bad key, invalid input) are
+# returned as structured results instead of raised so the step isn't retried.
 PERMANENT_ERROR_STATUSES = {400, 401, 403, 404, 422}
 
 
-@app.task
 async def call_llm_with_tools(
-    ctx: TaskContext,
     input_items: list[dict],
     tools: list[dict],
     model: str = DEFAULT_MODEL,
 ) -> dict:
-    """
-    Call the OpenAI Responses API with tool definitions.
-
-    The model either answers in text or asks for one or more tool calls.
-
-    Args:
-        input_items: The conversation so far, as Responses API input items
-        tools: Available tool definitions
-        model: OpenAI model to use
-
-    Returns:
-        Dictionary with the model's text, the tool calls it requested, and its
-        raw output items, which the caller sends back on the next call.
-        If the request can't succeed (missing API key, or OpenAI rejects it
-        permanently), a dictionary with an "error" key instead.
-    """
-    logger.info(f"[AGENT] Calling {model} with {len(tools)} tools available")
+    """Call the OpenAI Responses API with tool definitions."""
+    logger.info("[AGENT] Calling %s with %d tools available", model, len(tools))
 
     try:
         client = create_openai_client()
     except (ImportError, ValueError) as e:
-        # A missing openai package or API key is a setup problem. A retry can't
-        # fix it, so report it as a result like the permanent API errors below.
-        logger.error(f"[AGENT] Not retrying: {e}")
+        logger.error("[AGENT] Not retrying: %s", e)
         return {"error": {"status": None, "message": str(e)}}
 
     try:
@@ -324,14 +265,12 @@ async def call_llm_with_tools(
         )
     except APIStatusError as e:
         if e.status_code in PERMANENT_ERROR_STATUSES:
-            logger.error(f"[AGENT] OpenAI error {e.status_code}, not retrying: {e.message}")
+            logger.error("[AGENT] OpenAI error %s, not retrying: %s", e.status_code, e.message)
             return {"error": {"status": e.status_code, "message": e.message}}
         raise
     finally:
         await client.close()
 
-    # Task results must be JSON-serializable, so convert the SDK's output
-    # objects to plain dicts.
     output_items = [item.model_dump(exclude_none=True) for item in response.output]
     tool_calls = [
         {
@@ -343,7 +282,7 @@ async def call_llm_with_tools(
         if item["type"] == "function_call"
     ]
     if tool_calls:
-        logger.info(f"[AGENT] Model requested {len(tool_calls)} tool calls")
+        logger.info("[AGENT] Model requested %d tool calls", len(tool_calls))
 
     return {
         "output_text": response.output_text,
@@ -352,97 +291,76 @@ async def call_llm_with_tools(
     }
 
 
-@app.task(retry=NO_RETRY)
-async def execute_tool(ctx: TaskContext, tool_name: str, arguments: dict) -> dict:
-    """
-    Execute a tool function by name.
-
-    This demonstrates dynamic subtask execution via ctx.run, based on
-    agent decisions.
-
-    Args:
-        tool_name: Name of the tool to execute
-        arguments: Arguments to pass to the tool
-
-    Returns:
-        Tool execution result
-    """
-    logger.info(f"[AGENT] Executing tool: {tool_name}")
-    logger.info(f"[AGENT] Arguments: {arguments}")
-
-    # Tool names the agent is allowed to call
-    known_tools = {"get_order_status", "process_refund", "search_knowledge_base"}
-
-    if tool_name not in known_tools:
-        logger.error(f"[AGENT] Unknown tool: {tool_name}")
-        return {"error": f"Unknown tool: {tool_name}"}
-
-    try:
-        # SUBTASK CALL: ctx.run runs the tool task on its own compute.
-        # Each tool takes different arguments.
-        if tool_name == "get_order_status":
-            result = await ctx.run(get_order_status, arguments.get("order_id"))
-        elif tool_name == "process_refund":
-            result = await ctx.run(
-                process_refund, arguments.get("order_id"), arguments.get("reason")
-            )
-        elif tool_name == "search_knowledge_base":
-            result = await ctx.run(search_knowledge_base, arguments.get("query"))
-        else:
-            result = {"error": "Tool not implemented"}
-
-        logger.info(f"[AGENT] Tool execution complete: {tool_name}")
-        return result
-
-    except Exception as e:
-        logger.error(f"[AGENT] Tool execution failed: {e}")
-        return {"error": str(e)}
+# ============================================================================
+# Shared Durable Agent Turn Loop (invoked from Flows; no nested flows)
+# ============================================================================
 
 
-@app.task(retry=NO_RETRY)
-async def agent_turn(
-    ctx: TaskContext, user_message: str, conversation_history: list[dict] = None
+async def _run_tool_step(
+    ctx: FlowContext,
+    step_name: str,
+    tool_name: str,
+    arguments: dict,
 ) -> dict:
-    """
-    Execute a single agent turn with tool calling capability.
+    """Execute one requested tool as a checkpointed step inside the current flow."""
+    try:
+        if tool_name == "get_order_status":
+            return await ctx.step(
+                step_name,
+                get_order_status,
+                arguments.get("order_id", ""),
+                retry=TOOL_RETRY,
+            )
+        if tool_name == "process_refund":
+            order_id = arguments.get("order_id", "")
+            reason = arguments.get("reason", "")
+            # Side-effect step: 0 retries (the default) + deterministic business key.
+            return await ctx.step(
+                step_name,
+                process_refund,
+                order_id,
+                reason,
+                f"refund:{order_id}",
+            )
+        if tool_name == "search_knowledge_base":
+            return await ctx.step(
+                step_name,
+                search_knowledge_base,
+                arguments.get("query", ""),
+                retry=TOOL_RETRY,
+            )
+        logger.error("[AGENT] Unknown tool requested: %s", tool_name)
+        return {"error": f"Unknown tool: {tool_name}"}
+    except StepError as error:
+        logger.error("[AGENT] Tool step %s failed: %s", step_name, error)
+        return {"error": str(error)}
 
-    The model can ask for tools several times in one turn, for example to look
-    up an order and then refund it. Each round runs the requested tools and
-    sends their results back, until the model answers in text or the turn
-    reaches MAX_TOOL_ROUNDS.
 
-    Args:
-        user_message: The user's message
-        conversation_history: Previous user and assistant messages
-
-    Returns:
-        Dictionary with agent response and updated history
-    """
-    logger.info("[AGENT TURN] Starting agent turn")
-
-    # Handle case where user_message might be a slice object or other type
-    if isinstance(user_message, str):
-        logger.info(f"[AGENT TURN] User message: {user_message[:100]}...")
-    else:
-        logger.error(
-            f"[AGENT TURN] Invalid user_message type: {type(user_message)}, value: {user_message}"
-        )
+async def _run_agent_turn(
+    ctx: FlowContext,
+    user_message: str,
+    conversation_history: list[dict],
+    turn_prefix: str = "",
+) -> dict:
+    """Run one model -> tools -> model loop with every call checkpointed via ctx.step."""
+    if not isinstance(user_message, str):
         return {
             "success": False,
-            "error": f"user_message must be a string, got {type(user_message)}",
+            "error": f"user_message must be a string, got {type(user_message).__name__}",
             "response": "I'm sorry, there was an error processing your message. Please try again.",
         }
 
-    if conversation_history is None:
-        conversation_history = []
-
-    # History holds plain user/assistant messages from earlier turns. Within
-    # this turn, input_items also collects tool calls and their outputs.
     input_items = conversation_history + [{"role": "user", "content": user_message}]
-    tool_results = []
+    tool_results: list[dict] = []
 
     for round_num in range(1, MAX_TOOL_ROUNDS + 1):
-        llm_response = await ctx.run(call_llm_with_tools, input_items, TOOLS)
+        llm_response = await ctx.step(
+            f"{turn_prefix}llm_round_{round_num}",
+            call_llm_with_tools,
+            input_items,
+            TOOLS,
+            retry=API_RETRY,
+        )
 
         if "error" in llm_response:
             return {
@@ -457,18 +375,20 @@ async def agent_turn(
             break
 
         logger.info(
-            f"[AGENT TURN] Round {round_num}: "
-            f"executing {len(llm_response['tool_calls'])} tool calls"
+            "[AGENT TURN] %sround %d: executing %d tool calls",
+            turn_prefix,
+            round_num,
+            len(llm_response["tool_calls"]),
         )
 
-        # Send the model's own output back so it can see which calls it made,
-        # followed by one function_call_output per call.
         input_items = input_items + llm_response["output_items"]
-        for call in llm_response["tool_calls"]:
-            result = await ctx.run(
-                execute_tool, call["name"], json.loads(call["arguments"])
+        for idx, call in enumerate(llm_response["tool_calls"], 1):
+            tool_name = call["name"]
+            step_name = f"{turn_prefix}tool_{round_num}_{idx}_{tool_name}"
+            result = await _run_tool_step(
+                ctx, step_name, tool_name, json.loads(call["arguments"])
             )
-            tool_results.append({"tool": call["name"], "result": result})
+            tool_results.append({"tool": tool_name, "result": result})
             input_items.append(
                 {
                     "type": "function_call_output",
@@ -477,13 +397,11 @@ async def agent_turn(
                 }
             )
     else:
-        logger.warning(f"[AGENT TURN] Stopped after {MAX_TOOL_ROUNDS} tool rounds")
+        logger.warning("[AGENT TURN] Stopped after %d tool rounds", MAX_TOOL_ROUNDS)
         reply = (
             "Sorry, I couldn't finish that request. "
             "Please try again or contact support."
         )
-
-    logger.info("[AGENT TURN] Agent turn complete")
 
     return {
         "response": reply,
@@ -496,35 +414,48 @@ async def agent_turn(
     }
 
 
-@app.task(retry=NO_RETRY)
-async def multi_turn_conversation(ctx: TaskContext, *messages: str) -> dict:
-    """
-    Run a multi-turn conversation with the agent.
+# ============================================================================
+# Durable Flows
+# ============================================================================
 
-    This demonstrates how to maintain conversation state across multiple
-    agent interactions.
 
-    Args:
-        messages: List of user messages to process sequentially
+@app.flow
+async def agent_turn(
+    ctx: FlowContext,
+    user_message: str,
+    conversation_history: list[dict] | None = None,
+) -> dict:
+    """Durable single-turn support agent flow."""
+    logger.info("[AGENT TURN] flow_run_id=%s starting turn", ctx.metadata.flow_run_id)
+    return await _run_agent_turn(ctx, user_message, conversation_history or [])
 
-    Returns:
-        Dictionary with full conversation and all responses
+
+@app.flow
+async def multi_turn_conversation(ctx: FlowContext, *messages: str) -> dict:
+    """Durable multi-turn conversation flow.
+
+    All turns run inside one flow with unique per-turn step names so every
+    model call and tool call across the conversation is checkpointed and
+    replayable without nesting flows.
     """
     messages_list = list(messages)
-
-    logger.info("=" * 80)
     logger.info(
-        f"[CONVERSATION] Starting multi-turn conversation with {len(messages_list)} messages"
+        "[CONVERSATION] flow_run_id=%s starting %d-turn conversation",
+        ctx.metadata.flow_run_id,
+        len(messages_list),
     )
-    logger.info("=" * 80)
 
-    conversation_history = []
-    responses = []
+    conversation_history: list[dict] = []
+    responses: list[dict] = []
 
     for i, user_message in enumerate(messages_list, 1):
-        logger.info(f"[CONVERSATION] Turn {i}/{len(messages_list)}")
-
-        turn_result = await ctx.run(agent_turn, user_message, conversation_history)
+        logger.info("[CONVERSATION] Turn %d/%d", i, len(messages_list))
+        turn_result = await _run_agent_turn(
+            ctx,
+            user_message,
+            conversation_history,
+            turn_prefix=f"turn_{i}_",
+        )
 
         turn = {
             "turn": i,
@@ -533,20 +464,14 @@ async def multi_turn_conversation(ctx: TaskContext, *messages: str) -> dict:
             "tool_calls": turn_result.get("tool_calls", []),
         }
 
-        # A permanent error would repeat on every later turn, so stop here.
         if "error" in turn_result:
             turn["error"] = turn_result["error"]
             responses.append(turn)
-            logger.error(f"[CONVERSATION] Stopping after turn {i}: {turn_result['error']}")
+            logger.error("[CONVERSATION] Stopping after turn %d: %s", i, turn_result["error"])
             break
 
         responses.append(turn)
         conversation_history = turn_result["conversation_history"]
-
-    logger.info("=" * 80)
-    logger.info("[CONVERSATION] Multi-turn conversation complete")
-    logger.info(f"[CONVERSATION] Total turns: {len(responses)}")
-    logger.info("=" * 80)
 
     return {
         "turns": responses,
