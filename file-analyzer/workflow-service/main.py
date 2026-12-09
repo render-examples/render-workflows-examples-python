@@ -13,6 +13,7 @@ or worker restart resumes from the last completed stage instead of reparsing.
 
 import csv
 import io
+import json
 import logging
 from datetime import datetime, timezone
 
@@ -28,6 +29,7 @@ logger = logging.getLogger(__name__)
 app = Workflows(default_timeout=300)
 
 STEP_RETRY = Retry(max_retries=2, wait_duration_ms=1000, backoff_scaling=1.5)
+MAX_PARSED_BYTES = 3_500_000  # Keep checkpointed JSON well under Render's 4 MB step cap
 
 
 def _now_iso() -> str:
@@ -51,14 +53,33 @@ def parse_csv_data(file_content: str) -> dict:
             }
 
         columns = list(rows[0].keys())
-        logger.info("[PARSE] Successfully parsed %d rows with %d columns", len(rows), len(columns))
-        return {
+        result = {
             "success": True,
             "rows": rows,
             "columns": columns,
             "row_count": len(rows),
             "parsed_at": _now_iso(),
         }
+        serialized_bytes = len(json.dumps(result).encode("utf-8"))
+        if serialized_bytes > MAX_PARSED_BYTES:
+            logger.warning(
+                "[PARSE] Parsed JSON payload (%d bytes) exceeds %d-byte limit",
+                serialized_bytes,
+                MAX_PARSED_BYTES,
+            )
+            return {
+                "success": False,
+                "error": (
+                    f"Parsed CSV payload ({serialized_bytes:,} bytes) exceeds the "
+                    f"{MAX_PARSED_BYTES:,}-byte step limit. Upload larger files to object "
+                    "storage and pass a reference or summarize columns instead of rows."
+                ),
+                "rows": [],
+                "columns": columns,
+                "row_count": len(rows),
+            }
+        logger.info("[PARSE] Successfully parsed %d rows with %d columns", len(rows), len(columns))
+        return result
     except Exception as exc:
         logger.error("[PARSE] Error parsing CSV: %s", exc)
         return {

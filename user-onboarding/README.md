@@ -46,18 +46,23 @@ RENDER_USE_LOCAL_DEV=true python client.py usr_1042 alex@example.com
 
 ## Inspect and cancel a sleeping flow on Render
 
-Deploy the workflow service on Render with multi-day delays configured as environment variables:
+In production, pass the multi-day delays as flow arguments (so each run pins its own sleep durations even if environment variables change later):
 
-```bash
-FIRST_NUDGE_DELAY=3d
-SECOND_NUDGE_DELAY=4d
+```python
+render.workflows.start_flow(
+    f"{SLUG}/onboard_user",
+    [user_id, email, False, "3d", "4d"],
+    idempotency_key=f"onboard-{user_id}",
+)
 ```
 
-Then start a flow, watch it enter `sleeping` / `suspended`, and optionally cancel it (for example, if the user activates or unsubscribes mid-drip):
+`client.py` reads `FIRST_NUDGE_DELAY` / `SECOND_NUDGE_DELAY` (defaulting to `"15s"`) and passes them explicitly as flow arguments. Start a flow, watch it enter `sleeping` / `suspended`, and optionally cancel it (for example, if the user activates or unsubscribes mid-drip):
 
 ```bash
 export RENDER_API_KEY=your-render-api-key
 export WORKFLOW_SLUG=user-onboarding
+export FIRST_NUDGE_DELAY=3d
+export SECOND_NUDGE_DELAY=4d
 
 # Start with idempotency_key="onboard-usr_1042" and inspect sleeping status
 python client.py usr_1042 alex@example.com
@@ -71,6 +76,6 @@ python client.py usr_1042 alex@example.com --cancel
 1. Create a new **Workflow** service pointing to `user-onboarding/`.
 2. **Build command:** `pip install -r requirements.txt`
 3. **Start command:** `python main.py`
-4. Optional environment variables:
-   - `FIRST_NUDGE_DELAY` (e.g. `3d`; default `15s`)
-   - `SECOND_NUDGE_DELAY` (e.g. `4d`; default `15s`)
+4. Optional fallback environment variables (used when callers omit delay arguments):
+   - `FIRST_NUDGE_DELAY` (default `15s`)
+   - `SECOND_NUDGE_DELAY` (default `15s`)

@@ -129,14 +129,25 @@ def notify_cs_team(user_id: str, email: str, workspace_id: str) -> dict:
     }
 
 
+def resolve_delays(
+    first_nudge_delay: str | None,
+    second_nudge_delay: str | None,
+) -> dict[str, str]:
+    """Resolve omitted sleep delays inside a checkpointed step so replays stay deterministic."""
+    return {
+        "first_nudge": first_nudge_delay or FIRST_NUDGE_DELAY,
+        "second_nudge": second_nudge_delay or SECOND_NUDGE_DELAY,
+    }
+
+
 @app.flow
 async def onboard_user(
     ctx: FlowContext,
     user_id: str = "usr_1042",
     email: str = "alex@example.com",
     activated_before_nudge: bool = False,
-    first_nudge_delay: str = FIRST_NUDGE_DELAY,
-    second_nudge_delay: str = SECOND_NUDGE_DELAY,
+    first_nudge_delay: str | None = None,
+    second_nudge_delay: str | None = None,
 ) -> dict:
     """Durable multi-step onboarding drip using checkpointed steps and ctx.sleep."""
     logger.info("[ONBOARD] Starting onboarding flow for %s (%s)", user_id, email)
@@ -144,6 +155,19 @@ async def onboard_user(
     emails_sent: list[dict] = []
 
     try:
+        if first_nudge_delay is None or second_nudge_delay is None:
+            resolved = await ctx.step(
+                "resolve_delays",
+                resolve_delays,
+                first_nudge_delay,
+                second_nudge_delay,
+            )
+            first_delay = resolved["first_nudge"]
+            second_delay = resolved["second_nudge"]
+        else:
+            first_delay = first_nudge_delay
+            second_delay = second_nudge_delay
+
         workspace = await ctx.step(
             "create_workspace",
             create_workspace,
@@ -163,8 +187,8 @@ async def onboard_user(
         emails_sent.append(welcome)
 
         # Durable timer: execution suspends with zero compute cost until the delay elapses.
-        logger.info("[ONBOARD] Sleeping %s before activation check", first_nudge_delay)
-        await ctx.sleep(first_nudge_delay)
+        logger.info("[ONBOARD] Sleeping %s before activation check", first_delay)
+        await ctx.sleep(first_delay)
 
         activation = await ctx.step(
             "check_activation",
@@ -183,7 +207,7 @@ async def onboard_user(
                 "user_id": user_id,
                 "workspace": workspace,
                 "emails_sent": emails_sent,
-                "delays": {"first_nudge": first_nudge_delay},
+                "delays": {"first_nudge": first_delay},
             }
 
         nudge = await ctx.step(
@@ -196,8 +220,8 @@ async def onboard_user(
         )
         emails_sent.append(nudge)
 
-        logger.info("[ONBOARD] Sleeping %s before CS escalation", second_nudge_delay)
-        await ctx.sleep(second_nudge_delay)
+        logger.info("[ONBOARD] Sleeping %s before CS escalation", second_delay)
+        await ctx.sleep(second_delay)
 
         cs_alert = await ctx.step(
             "notify_cs_team",
@@ -226,8 +250,8 @@ async def onboard_user(
         "emails_sent": emails_sent,
         "cs_alert": cs_alert,
         "delays": {
-            "first_nudge": first_nudge_delay,
-            "second_nudge": second_nudge_delay,
+            "first_nudge": first_delay,
+            "second_nudge": second_delay,
         },
     }
 

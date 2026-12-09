@@ -23,7 +23,7 @@ SLUG = os.getenv("WORKFLOW_SLUG", "voice-pipeline")
 
 # Audio travels base64-encoded inside the flow arguments. main.py rejects
 # anything bigger than this, so check first.
-MAX_AUDIO_BYTES = 2_500_000
+MAX_AUDIO_BYTES = 2_000_000
 
 here = pathlib.Path(__file__).parent
 audio_path = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else here / "sample-call.mp3"

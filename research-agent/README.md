@@ -97,7 +97,7 @@ research_agent (flow: durable orchestrator)
 
 ## Upgrading to a real LLM
 
-The `synthesize` step checks for `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` and reports `"mode": "model-ready"` once either is set. To use a live model:
+The `synthesize` step returns a deterministic brief by default (`has_model_key` reports whether `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` is set) so you can verify checkpointing, durable sleep, task invocation, and error recovery without external credentials. To use a live model:
 
 1. Add `openai` or `anthropic` to `requirements.txt`.
 2. Replace the deterministic summary in `synthesize()` (and optionally `search_docs()` / `analyze_sources()`) with your model/search API call.

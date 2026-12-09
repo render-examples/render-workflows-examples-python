@@ -186,6 +186,12 @@ def job_key(rows: list[dict]) -> str:
     return hashlib.sha256(payload.encode()).hexdigest()[:32]
 
 
+def rows_hash(rows: list[dict]) -> str:
+    """Hash of the CSV rows only, used to detect source CSV changes between submit and collect."""
+    payload = json.dumps(rows, sort_keys=True)
+    return hashlib.sha256(payload.encode()).hexdigest()[:32]
+
+
 def request_line(row: dict) -> str:
     """One line of the batch input file: a Responses API request for one row."""
     return json.dumps(
@@ -275,7 +281,12 @@ def submit_batch(csv_url: str | None = None) -> dict:
                 "cancelling",
             }:
                 logger.info("[SUBMIT] Reusing batch %s (%s)", batch.id, batch.status)
-                return {"batch_id": batch.id, "rows": len(rows), "reused": True, "job_key": key}
+                return {
+                    "batch_id": batch.id,
+                    "rows": len(rows),
+                    "reused": True,
+                    "rows_hash": rows_hash(rows),
+                }
 
         jsonl = "\n".join(request_line(row) for row in rows).encode()
         input_file = client.files.create(
@@ -293,7 +304,12 @@ def submit_batch(csv_url: str | None = None) -> dict:
         raise
 
     logger.info("[SUBMIT] Created batch %s with %d requests", batch.id, len(rows))
-    return {"batch_id": batch.id, "rows": len(rows), "reused": False, "job_key": key}
+    return {
+        "batch_id": batch.id,
+        "rows": len(rows),
+        "reused": False,
+        "rows_hash": rows_hash(rows),
+    }
 
 
 def check_batch_status(batch_id: str) -> dict:
@@ -316,7 +332,7 @@ def check_batch_status(batch_id: str) -> dict:
 def collect_results(
     batch_id: str,
     csv_url: str | None = None,
-    expected_job_key: str | None = None,
+    expected_rows_hash: str | None = None,
 ) -> dict:
     """Download output + error files, validate every answer, and join by row ID."""
     client = openai_client()
@@ -325,12 +341,13 @@ def collect_results(
 
     try:
         rows, invalid = split_rows(load_rows(csv_url))
-        if expected_job_key and job_key(rows) != expected_job_key:
+        current_hash = rows_hash(rows)
+        if expected_rows_hash and current_hash != expected_rows_hash:
             return {
                 "batch_id": batch_id,
                 "error": (
                     "Source CSV changed between submit_batch and collect_results "
-                    f"(expected job_key {expected_job_key}, got {job_key(rows)})"
+                    f"(expected rows_hash {expected_rows_hash}, got {current_hash})"
                 ),
             }
         batch = client.batches.retrieve(batch_id)
@@ -451,7 +468,7 @@ async def enrich_csv(ctx: FlowContext, csv_url: str | None = None) -> dict:
         collect_results,
         batch_id,
         csv_url,
-        submitted.get("job_key"),
+        submitted.get("rows_hash"),
         retry=API_RETRY,
     )
     return {

@@ -107,7 +107,7 @@ pathlib.Path("reply.mp3").write_bytes(base64.b64decode(result["audio_base64"]))
 
 ## Limits and gotchas
 
-- **Audio rides in the flow input and step results.** Keep raw audio under 2.5 MB (about 2.5 minutes of 128 kbps MP3). For longer recordings or sensitive audio, store the file in object storage and pass a reference between steps instead of raw base64 bytes.
+- **Audio rides in the flow input and step results.** Keep raw audio under 2 MB (about 2 minutes of 128 kbps MP3). For longer recordings or sensitive audio, store the file in object storage and pass a reference between steps instead of raw base64 bytes.
 - **Per-step retries bill only the retrying step.** Each step retries up to twice (`OPENAI_RETRY`), while completed earlier steps are checkpointed and never re-run on replay.
 - **Errors a retry can't fix are returned, not raised.** Empty/unreadable audio, unsupported format, missing `OPENAI_API_KEY`, or OpenAI 400/401/403/404/422 come back as `{"error": ...}`. Transient network errors or 429/5xx raise so the step retries.
 

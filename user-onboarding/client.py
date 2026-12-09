@@ -20,17 +20,20 @@ from render import Render
 from render.client.errors import FlowRunError, TaskRunError
 
 SLUG = os.getenv("WORKFLOW_SLUG", "user-onboarding")
+FIRST_NUDGE_DELAY = os.getenv("FIRST_NUDGE_DELAY", "15s")
+SECOND_NUDGE_DELAY = os.getenv("SECOND_NUDGE_DELAY", "15s")
 
 args = [arg for arg in sys.argv[1:] if arg != "--cancel"]
 should_cancel = "--cancel" in sys.argv[1:]
 user_id = args[0] if len(args) > 0 else "usr_1042"
 email = args[1] if len(args) > 1 else "alex@example.com"
+flow_input = [user_id, email, False, FIRST_NUDGE_DELAY, SECOND_NUDGE_DELAY]
 
 render = Render()
 
 if os.environ.get("RENDER_USE_LOCAL_DEV") == "true":
     try:
-        run = render.workflows.run_task("onboard_user", [user_id, email, False])
+        run = render.workflows.run_task("onboard_user", flow_input)
     except TaskRunError as error:
         raise SystemExit(f"Local run failed: {error}") from error
     print(f"Local run {run.id} ended as {run.status}")
@@ -43,12 +46,12 @@ idempotency_key = f"onboard-{user_id}"
 try:
     first = render.workflows.start_flow(
         f"{SLUG}/onboard_user",
-        [user_id, email, False],
+        flow_input,
         idempotency_key=idempotency_key,
     )
     second = render.workflows.start_flow(
         f"{SLUG}/onboard_user",
-        [user_id, email, False],
+        flow_input,
         idempotency_key=idempotency_key,
     )
 except FlowRunError as error:
