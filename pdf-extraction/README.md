@@ -11,6 +11,8 @@ Extract structured invoice fields from text-layer PDFs with an LLM inside a Rend
 - Retrying on network and server errors, and returning errors a retry can't fix (missing API key, unknown model, unreadable PDF) as results
 - Triggering one run per document from another service with an idempotency key, and upserting each result into Postgres
 
+> **Why a Task (not a Flow)?** Each PDF extraction is a single self-contained background job (parse text, structured LLM call with bounded local validation re-prompts, return JSON) triggered per document with an idempotency key.
+
 ## Task tree
 
 ```

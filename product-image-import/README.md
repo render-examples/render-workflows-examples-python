@@ -11,6 +11,8 @@ Bulk-import product images from a list of URLs: resized JPEG, WebP and AVIF vari
 - Returning bad URLs and files that aren't images as failed rows in the manifest, not as a failed batch
 - Returning only small outputs, because task arguments are capped at 4 MB
 
+> **Why a Task (not a Flow)?** Bulk image processing is a CPU/IO parallel fan-out batch (`process_image` + `generate_alt_text` per image) with per-item retries and isolated compute.
+
 ## Task tree
 
 ```

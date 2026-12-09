@@ -11,6 +11,8 @@ Turn source videos into HLS renditions and thumbnails with ffmpeg, one task run 
 - Passing videos in by URL and returning only small outputs, because task arguments are capped at 4 MB
 - Returning errors a retry can't fix (broken URL, not a video, file too big) as results instead of raising
 
+> **Why a Task (not a Flow)?** Video transcoding needs dedicated heavy compute (`4c-16g`), long timeouts (3 hours), and parallel fan-out across videos — the classic Task workload. To run transcoding inside a larger multi-stage Flow, invoke it with `ctx.invoke`.
+
 ## Task tree
 
 ```

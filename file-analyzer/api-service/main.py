@@ -1,332 +1,262 @@
 """
-File Analyzer API Service
+File Analyzer API Service (Web Service + Flow Client SDK)
 
-This service provides HTTP endpoints that call workflow tasks using the Client SDK.
+FastAPI gateway that accepts CSV uploads and invokes the `analyze_file` Flow
+on the workflow service via the Render Client SDK (`RenderAsync`):
 
-This demonstrates the separation between:
-- Workflow Service (defines tasks using Task SDK)
-- API Service (calls tasks using Client SDK)
-
-The API service acts as a frontend/gateway that triggers workflow tasks
-and returns results to clients.
+- POST /analyze            — run the flow and wait for the analysis report (`run_flow`)
+- POST /analyze/async      — start the flow and return 202 with `flow_run_id` (`start_flow`)
+- GET  /runs/{flow_run_id} — poll status and results (`get_flow_run`)
+- GET  /health             — health check and configuration status
 """
 
-import os
 import logging
+import os
 from typing import Any
-from fastapi import FastAPI, File, UploadFile, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
-from render import RenderAsync
-from render.client.errors import RenderError, TaskRunError
-from pydantic import BaseModel
 
-# Configure logging
+from fastapi import FastAPI, File, Header, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+from render import RenderAsync
+from render.client.errors import ClientError, FlowRunError, RenderError, TaskRunError
+
 logging.basicConfig(
     level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
 )
 logger = logging.getLogger(__name__)
 
-# Create FastAPI app
 app = FastAPI(
     title="File Analyzer API",
-    description="API service that triggers file analysis workflow tasks",
-    version="0.1.0"
+    description="API service that triggers the durable file analysis Flow",
+    version="0.2.0",
 )
 
-# Configure CORS for frontend access
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # In production, specify your frontend URL
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 
-# Response models
 class AnalysisResponse(BaseModel):
-    """Response model for analysis endpoint."""
-    task_run_id: str
+    flow_run_id: str
     status: str
     message: str
-    result: list[dict[str, Any]] | None = None
+    result: Any | None = None
+
+
+MAX_UPLOAD_BYTES = 1_000_000  # 1 MB raw CSV -> ~3 MB parsed JSON (under 4 MB step cap)
+
+
+class StartedRunResponse(BaseModel):
+    flow_run_id: str
+    status: str
+    idempotency_key: str | None = None
+    poll_url: str
+
+
+class RunStatusResponse(BaseModel):
+    flow_run_id: str
+    status: str
+    result: Any | None = None
+    error: str | None = None
 
 
 class HealthResponse(BaseModel):
-    """Response model for health check."""
     status: str
     render_api_key_configured: bool
     workflow_service_slug_configured: bool
     workflow_service_slug: str | None = None
 
 
-# Client SDK helper functions
-def get_client() -> RenderAsync:
-    """
-    Get async Render API client.
+def is_local_dev() -> bool:
+    return os.getenv("RENDER_USE_LOCAL_DEV") == "true"
 
-    The Client SDK requires a RENDER_API_KEY environment variable.
-    Get your API key from: Render Dashboard → Account Settings → API Keys
-    """
-    api_key = os.getenv("RENDER_API_KEY")
-    if not api_key:
-        logger.error("RENDER_API_KEY environment variable not set")
+
+def get_client() -> RenderAsync:
+    if not is_local_dev() and not os.getenv("RENDER_API_KEY"):
         raise HTTPException(
             status_code=500,
-            detail="RENDER_API_KEY not configured. Get your API key from Render Dashboard → Account Settings → API Keys"
+            detail="RENDER_API_KEY not configured. Get your API key from Render Dashboard -> Account Settings -> API Keys.",
         )
-    return RenderAsync()  # Uses RENDER_API_KEY env var automatically
+    return RenderAsync()
 
 
-def get_task_identifier(task_name: str) -> str:
-    """
-    Get full task identifier in the format: {service-slug}/{task-name}
-
-    The workflow service slug identifies which workflow service to use.
-    You can find your service slug in the Render Dashboard:
-    1. Go to your Workflow service
-    2. Look at the service URL or service details
-    3. The slug is the service name in lowercase with hyphens
-
-    Example:
-    - Service name: "file-analyzer-workflows"
-    - Task name: "analyze_file"
-    - Full identifier: "file-analyzer-workflows/analyze_file"
-
-    Set WORKFLOW_SERVICE_SLUG environment variable to your service slug.
-    """
+def get_flow_identifier(flow_name: str = "analyze_file") -> str:
+    if is_local_dev():
+        return flow_name
     service_slug = os.getenv("WORKFLOW_SERVICE_SLUG")
     if not service_slug:
-        logger.error("WORKFLOW_SERVICE_SLUG environment variable not set")
         raise HTTPException(
             status_code=500,
-            detail=(
-                "WORKFLOW_SERVICE_SLUG not configured. "
-                "Set this to your workflow service slug from Render Dashboard. "
-                "Example: 'file-analyzer-workflows'"
-            )
+            detail="WORKFLOW_SERVICE_SLUG not configured. Set it to your workflow service slug.",
         )
-
-    # Format: {service-slug}/{task-name}
-    task_identifier = f"{service_slug}/{task_name}"
-    logger.info(f"Task identifier: {task_identifier}")
-    return task_identifier
+    return f"{service_slug}/{flow_name}"
 
 
-# API Endpoints
+async def read_csv_upload(file: UploadFile) -> str:
+    if not file.filename or not file.filename.endswith(".csv"):
+        raise HTTPException(
+            status_code=400,
+            detail="Only CSV files are supported. Please upload a .csv file.",
+        )
+    raw = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(raw) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=(
+                f"CSV file exceeds the {MAX_UPLOAD_BYTES:,}-byte upload limit "
+                "(parsed rows must fit within the 4 MB workflow step payload cap)."
+            ),
+        )
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="Unable to read file. Please ensure the CSV file is UTF-8 encoded.",
+        ) from exc
+
+
+def normalize_idempotency_key(provided_key: str | None) -> str | None:
+    if provided_key and provided_key.strip():
+        return provided_key.strip()
+    return None
+
 
 @app.get("/")
 async def root():
-    """Root endpoint - API information."""
     return {
         "service": "File Analyzer API",
-        "version": "0.1.0",
-        "description": "Upload CSV files for analysis via workflow tasks",
+        "version": "0.2.0",
+        "description": "Upload CSV files for durable analysis via Render Workflows Flows",
         "endpoints": {
-            "POST /analyze": "Upload and analyze a CSV file",
-            "GET /health": "Health check and configuration status"
-        }
+            "POST /analyze": "Upload a CSV file and wait for the Flow result",
+            "POST /analyze/async": "Start the Flow and return 202 with flow_run_id",
+            "GET /runs/{flow_run_id}": "Check Flow run status and fetch results",
+            "GET /health": "Health check and configuration status",
+        },
     }
 
 
 @app.get("/health", response_model=HealthResponse)
 async def health():
-    """
-    Health check endpoint.
-
-    Verifies that required environment variables are configured.
-    """
-    api_key = os.getenv("RENDER_API_KEY")
     service_slug = os.getenv("WORKFLOW_SERVICE_SLUG")
-
     return HealthResponse(
         status="healthy",
-        render_api_key_configured=bool(api_key),
+        render_api_key_configured=bool(os.getenv("RENDER_API_KEY")),
         workflow_service_slug_configured=bool(service_slug),
-        workflow_service_slug=service_slug
+        workflow_service_slug=service_slug,
     )
 
 
 @app.post("/analyze", response_model=AnalysisResponse)
-async def analyze_file(file: UploadFile = File(...)):
-    """
-    Analyze a CSV file using the workflow service.
+async def analyze_file(
+    file: UploadFile = File(...),
+    x_idempotency_key: str | None = Header(default=None),
+):
+    """Upload a CSV file, run the durable `analyze_file` Flow, and return the report."""
+    file_content = await read_csv_upload(file)
+    client = get_client()
+    flow_identifier = get_flow_identifier("analyze_file")
+    idempotency_key = normalize_idempotency_key(x_idempotency_key)
 
-    This endpoint demonstrates how to use the Client SDK to call workflow tasks:
-
-    1. Read the uploaded file content
-    2. Get the Client SDK instance
-    3. Get the task identifier (format: {service-slug}/{task-name})
-    4. Call the task using client.workflows.run_task()
-    5. Await the result
-    6. Return the analysis results
-
-    Args:
-        file: Uploaded CSV file
-
-    Returns:
-        AnalysisResponse with task run ID, status, and results
-    """
-    logger.info(f"Received file upload: {file.filename}")
-
-    # Validate file type
-    if not file.filename or not file.filename.endswith('.csv'):
-        raise HTTPException(
-            status_code=400,
-            detail="Only CSV files are supported. Please upload a .csv file."
-        )
+    logger.info("Running flow %s for %s (key=%s)", flow_identifier, file.filename, idempotency_key)
 
     try:
-        # Read file content
-        file_content = await file.read()
-        file_content_str = file_content.decode('utf-8')
-        logger.info(f"File content size: {len(file_content_str)} bytes")
+        if is_local_dev():
+            run = await client.workflows.run_task(flow_identifier, [file_content])
+        else:
+            run = await client.workflows.run_flow(
+                flow_identifier,
+                [file_content],
+                idempotency_key=idempotency_key,
+            )
 
-        # Get Client SDK instance
-        client = get_client()
-
-        # Get task identifier: {service-slug}/{task-name}
-        task_identifier = get_task_identifier("analyze_file")
-
-        logger.info(f"Calling workflow task: {task_identifier}")
-
-        # CLIENT SDK CALL: Start the workflow task
-        # start_task returns an AwaitableTaskRun immediately
-        started_run = await client.workflows.start_task(
-            task_identifier,
-            {"file_content": file_content_str}
-        )
-
-        logger.info(f"Task started: {started_run.id}")
-
-        # Await the AwaitableTaskRun to wait for completion
-        result = await started_run
-
-        logger.info(f"Task completed with status: {result.status}")
-
+        status = run.status.value if hasattr(run.status, "value") else str(run.status)
         return AnalysisResponse(
-            task_run_id=result.id,
-            status=result.status,
+            flow_run_id=run.id,
+            status=status,
             message=f"File '{file.filename}' analyzed successfully",
-            result=result.results
+            result=run.results[0] if run.results else None,
         )
-
-    except TaskRunError as e:
-        logger.error(f"Task run error: {e}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Workflow task failed: {str(e)}"
-        )
-    except RenderError as e:
-        logger.error(f"Render API error: {e}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Render API error: {str(e)}"
-        )
-    except UnicodeDecodeError:
-        logger.error("File encoding error")
-        raise HTTPException(
-            status_code=400,
-            detail="Unable to read file. Please ensure the CSV file is UTF-8 encoded."
-        )
-    except Exception as e:
-        logger.error(f"Unexpected error: {e}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Analysis failed: {str(e)}"
-        )
+    except (FlowRunError, TaskRunError) as exc:
+        logger.error("Flow run failed: %s", exc)
+        raise HTTPException(status_code=500, detail=f"Workflow flow failed: {exc}") from exc
+    except RenderError as exc:
+        logger.error("Render API error: %s", exc)
+        raise HTTPException(status_code=502, detail=f"Render API error: {exc}") from exc
 
 
-@app.post("/analyze-task/{task_name}", response_model=AnalysisResponse)
-async def analyze_with_custom_task(task_name: str, file: UploadFile = File(...)):
-    """
-    Analyze a file using a specific workflow task.
+@app.post("/analyze/async", status_code=202, response_model=StartedRunResponse)
+async def analyze_file_async(
+    file: UploadFile = File(...),
+    x_idempotency_key: str | None = Header(default=None),
+):
+    """Start the durable `analyze_file` Flow asynchronously and return 202 with `flow_run_id`."""
+    file_content = await read_csv_upload(file)
+    client = get_client()
+    flow_identifier = get_flow_identifier("analyze_file")
+    idempotency_key = normalize_idempotency_key(x_idempotency_key)
 
-    This demonstrates how to dynamically call different workflow tasks.
-
-    Available tasks in the workflow service:
-    - parse_csv_data: Just parse the CSV
-    - calculate_statistics: Parse and calculate statistics
-    - identify_trends: Parse and identify trends
-    - analyze_file: Full analysis pipeline (recommended)
-
-    Args:
-        task_name: Name of the workflow task to call
-        file: Uploaded CSV file
-
-    Returns:
-        AnalysisResponse with task run ID, status, and results
-    """
-    logger.info(f"Received file upload for task '{task_name}': {file.filename}")
-
-    # Validate file type
-    if not file.filename or not file.filename.endswith('.csv'):
-        raise HTTPException(
-            status_code=400,
-            detail="Only CSV files are supported. Please upload a .csv file."
-        )
+    logger.info("Starting flow %s for %s (key=%s)", flow_identifier, file.filename, idempotency_key)
 
     try:
-        # Read file content
-        file_content = await file.read()
-        file_content_str = file_content.decode('utf-8')
+        if is_local_dev():
+            run = await client.workflows.start_task(flow_identifier, [file_content])
+            run_id = run.id
+            status = "pending"
+        else:
+            run = await client.workflows.start_flow(
+                flow_identifier,
+                [file_content],
+                idempotency_key=idempotency_key,
+            )
+            run_id = run.id
+            status = run.status.value if hasattr(run.status, "value") else str(run.status)
 
-        # Get Client SDK instance
-        client = get_client()
-
-        # Get task identifier for the specified task
-        task_identifier = get_task_identifier(task_name)
-
-        logger.info(f"Calling workflow task: {task_identifier}")
-
-        # CLIENT SDK CALL: Start the specified workflow task
-        started_run = await client.workflows.start_task(
-            task_identifier,
-            {"file_content": file_content_str}
+        return StartedRunResponse(
+            flow_run_id=run_id,
+            status=status,
+            idempotency_key=idempotency_key,
+            poll_url=f"/runs/{run_id}",
         )
+    except RenderError as exc:
+        logger.error("Render API error: %s", exc)
+        raise HTTPException(status_code=502, detail=f"Render API error: {exc}") from exc
 
-        logger.info(f"Task started: {started_run.id}")
 
-        # Await the AwaitableTaskRun to wait for completion
-        result = await started_run
+@app.get("/runs/{flow_run_id}", response_model=RunStatusResponse)
+async def get_run_status(flow_run_id: str):
+    """Fetch the current status and result of a Flow run by `flow_run_id`."""
+    client = get_client()
 
-        logger.info(f"Task '{task_name}' completed with status: {result.status}")
+    try:
+        if is_local_dev():
+            run = await client.workflows.get_task_run(flow_run_id)
+        else:
+            run = await client.workflows.get_flow_run(flow_run_id)
 
-        return AnalysisResponse(
-            task_run_id=result.id,
-            status=result.status,
-            message=f"File '{file.filename}' processed with task '{task_name}'",
-            result=result.results
+        status = run.status.value if hasattr(run.status, "value") else str(run.status)
+        return RunStatusResponse(
+            flow_run_id=run.id,
+            status=status,
+            result=run.results[0] if run.results else None,
+            error=run.error if isinstance(run.error, str) else None,
         )
-
-    except TaskRunError as e:
-        logger.error(f"Task run error: {e}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Workflow task '{task_name}' failed: {str(e)}"
-        )
-    except RenderError as e:
-        logger.error(f"Render API error: {e}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Render API error: {str(e)}"
-        )
-    except Exception as e:
-        logger.error(f"Unexpected error: {e}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Analysis failed: {str(e)}"
-        )
+    except ClientError as exc:
+        if exc.status_code == 404:
+            raise HTTPException(status_code=404, detail=f"Flow run {flow_run_id} not found") from exc
+        raise HTTPException(status_code=exc.status_code or 400, detail=str(exc)) from exc
+    except RenderError as exc:
+        logger.error("Render API error: %s", exc)
+        raise HTTPException(status_code=502, detail=f"Render API error: {exc}") from exc
 
 
 if __name__ == "__main__":
     import uvicorn
 
-    logger.info("Starting File Analyzer API Service")
-    logger.info("This service calls workflow tasks using the async Client SDK (RenderAsync)")
-    logger.info("Required environment variables:")
-    logger.info("  - RENDER_API_KEY: Your Render API key")
-    logger.info("  - WORKFLOW_SERVICE_SLUG: Your workflow service slug (e.g., 'file-analyzer-workflows')")
-
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    uvicorn.run(app, host="0.0.0.0", port=int(os.getenv("PORT", "8000")))
