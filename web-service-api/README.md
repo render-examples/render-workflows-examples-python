@@ -11,6 +11,8 @@ The smallest correct way to put a web service in front of a workflow: a FastAPI 
 - Keeping `RENDER_API_KEY` on the server, with the web service as the only caller of the workflow
 - A task that needs no API keys: it builds a sales report from a bundled dataset and retries if an attempt fails
 
+> **Why a Task (not a Flow)?** This is the minimal two-service pattern for triggering a single standalone background job via `start_task`. For a two-service Web API triggering a multi-stage durable Flow (`start_flow` / `run_flow`), see [file-analyzer](../file-analyzer/).
+
 ## How it works
 
 ```

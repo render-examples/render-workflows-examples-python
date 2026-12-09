@@ -13,6 +13,8 @@ Compare OpenAI and Anthropic models on the same dataset: every model answers eve
 
 The dataset is the support-ticket triage scenario the agent examples use. `tickets.json` holds the tickets; `cases.json` holds what a good answer must do for each one: the right category, an acceptable priority, and a rubric for the reply. The models answer with no tools and the same records in the prompt, so the eval compares the models, not an agent loop.
 
+> **Why a Task (not a Flow)?** Eval suites are wide parallel fan-outs across every `model × case` combination with per-provider concurrency caps — naturally modeled with Tasks and `ctx.run`.
+
 ## Task tree
 
 ```

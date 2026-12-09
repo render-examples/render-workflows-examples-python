@@ -2,6 +2,8 @@
 
 Import FAQ rows from a spreadsheet, articles from a CMS export, and plain-text guides into one collection. Each document has a title, body, and source you can use to find the original entry.
 
+> **Why a Task (not a Flow)?** This example fans out independent file-import jobs in parallel with `ctx.run` and `asyncio.gather`. Use Tasks for parallel fan-out batches, or combine them with a Flow via `ctx.invoke` (see [data-pipeline](../data-pipeline/)).
+
 ## Run the three-file quickstart
 
 Install Python 3.11+ and the [Render CLI](https://render.com/docs/cli). From this directory, start the local task server:
