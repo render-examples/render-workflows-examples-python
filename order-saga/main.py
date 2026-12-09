@@ -19,7 +19,7 @@ import os
 
 import fake_services as svc
 from render import FlowContext, Retry, Workflows
-from render.client.errors import StepError
+from render.workflows import StepError
 
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
@@ -126,7 +126,7 @@ def simulate_crash(charged_in_process: str) -> dict:
 # ============================================================================
 
 
-def compensate(
+async def compensate(
     ctx: FlowContext,
     order_id: str,
     steps: dict,
@@ -139,7 +139,7 @@ def compensate(
     failed = []
     for name, fn, arg in reversed(undo):
         try:
-            steps[name] = ctx.step(name, fn, arg, retry=UNDO_RETRY)
+            steps[name] = await ctx.step(name, fn, arg, retry=UNDO_RETRY)
         except StepError as error:
             # Keep going: one failed undo shouldn't leave the others undone.
             failed.append(f"{name}: {error}")
@@ -161,7 +161,7 @@ def compensate(
 
 
 @app.flow(timeout_seconds=300)
-def checkout(ctx: FlowContext, order: dict) -> dict:
+async def checkout(ctx: FlowContext, order: dict) -> dict:
     """Reserve, charge, ship. Undo what's done if a later step fails for good.
 
     Flow code must make the same ctx calls in the same order on every replay,
@@ -172,7 +172,7 @@ def checkout(ctx: FlowContext, order: dict) -> dict:
     # Compensations for the steps that succeeded so far, oldest first.
     undo: list[tuple[str, object, dict]] = []
 
-    reservation = ctx.step("reserve_inventory", reserve_inventory, order, retry=SERVICE_RETRY)
+    reservation = await ctx.step("reserve_inventory", reserve_inventory, order, retry=SERVICE_RETRY)
     steps["reserve_inventory"] = reservation
     if not reservation["ok"]:
         # Nothing happened yet, so there's nothing to undo.
@@ -182,27 +182,27 @@ def checkout(ctx: FlowContext, order: dict) -> dict:
 
     amount_cents = order_total_cents(order)
     try:
-        charge = ctx.step("charge_payment", charge_payment, order, amount_cents, retry=SERVICE_RETRY)
+        charge = await ctx.step("charge_payment", charge_payment, order, amount_cents, retry=SERVICE_RETRY)
     except StepError as error:
         # Still failing after its retries, such as a gateway that keeps timing out.
-        return compensate(ctx, order_id, steps, undo, "charge_payment", str(error))
+        return await compensate(ctx, order_id, steps, undo, "charge_payment", str(error))
     steps["charge_payment"] = charge
     if not charge["ok"]:
         # A decline comes back as a result, not an error, so it isn't retried.
-        return compensate(ctx, order_id, steps, undo, "charge_payment", charge["reason"])
+        return await compensate(ctx, order_id, steps, undo, "charge_payment", charge["reason"])
     undo.append(("refund_payment", refund_payment, charge))
 
     if order.get("simulate") == "crash_after_charge":
         # A step cut off by a crash counts as a failed attempt. With no
         # retries left, the replay would fail the run instead of resuming it.
-        steps["simulate_crash"] = ctx.step(
+        steps["simulate_crash"] = await ctx.step(
             "simulate_crash", simulate_crash, charge["process"], retry=CRASH_RETRY
         )
 
     try:
-        shipment = ctx.step("create_shipment", create_shipment, order, retry=SERVICE_RETRY)
+        shipment = await ctx.step("create_shipment", create_shipment, order, retry=SERVICE_RETRY)
     except StepError as error:
-        return compensate(ctx, order_id, steps, undo, "create_shipment", str(error))
+        return await compensate(ctx, order_id, steps, undo, "create_shipment", str(error))
     steps["create_shipment"] = shipment
 
     return {"order_id": order_id, "status": "completed", "amount_cents": amount_cents,
