@@ -7,7 +7,7 @@ A durable 3-stage ETL (Extract, Transform, Load) pipeline built with Render Work
 - **Durable Flow orchestration**: `run_etl_pipeline` chains three checkpointed inline steps (`extract_csv` → `transform_records` → `load_statistics`)
 - **Per-step retry policies**: `ctx.step` defaults to 0 retries; explicit `STEP_RETRY` retries only the failing stage without re-running earlier completed stages
 - **In-process batch transformation**: validates all CSV records inside a single checkpointed step instead of spawning one task container per row
-- **Catchable `StepError` handling**: if `load_statistics` exhausts retries, the flow catches `StepError` and returns a structured partial result preserving the checkpointed extract and transform metrics
+- **Catchable `StepError` handling**: if `load_statistics` exhausts retries, the flow catches `StepError` and returns a structured partial result preserving the checkpointed extract and transform metrics (note: catching `StepError` marks the flow run itself `succeeded`; re-raise if you want failed-run alerting)
 - **Deterministic replay**: timestamps are generated inside `load_statistics` (a step), never directly in the flow body
 
 ## Flow structure
@@ -23,7 +23,7 @@ run_etl_pipeline (@app.flow)
 
 ### Prerequisites
 - Python 3.11+
-- [Render CLI](https://render.com/docs/cli) (v2.37.0+ for local durable flows)
+- [Render CLI](https://render.com/docs/cli) (v2.42.0+ for local durable flows)
 
 ### Setup and run
 

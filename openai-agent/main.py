@@ -10,8 +10,10 @@ Why a Flow here:
   completed rounds and tool results replay from checkpoints without re-calling
   OpenAI or repeating earlier side effects.
 - Read-only tools and OpenAI calls configure explicit per-step retries, while
-  `process_refund` keeps 0 retries and requires a business idempotency key
-  (`refund:<order_id>`) so replays never double-refund.
+  `process_refund` keeps 0 retries and uses a business idempotency key
+  (`refund:<order_id>`). Note: `_processed_refunds` below is an in-process demo
+  stub; in production, back the key with a database unique constraint or a
+  payment-provider `Idempotency-Key` header (see `../idempotent-side-effects/`).
 
 Contrast with `openai-agents-sdk` / `claude-agent-sdk`: use a Flow when you
 control the loop and want each LLM/tool call checkpointed; use a Task when an
@@ -50,8 +52,10 @@ TOOL_RETRY = Retry(max_retries=2, wait_duration_ms=1000, backoff_scaling=2.0)
 
 app = Workflows()
 
-# In-process idempotency guard standing in for a database unique constraint or
-# payment provider Idempotency-Key header (e.g. Stripe).
+# In-process demo guard. Because a replay on a new container starts with an
+# empty dict, production side effects must back this key with a database unique
+# constraint or a payment provider's Idempotency-Key header (e.g. Stripe);
+# see ../idempotent-side-effects/ for a Postgres-backed example.
 _processed_refunds: dict[str, dict] = {}
 
 
@@ -385,9 +389,15 @@ async def _run_agent_turn(
         for idx, call in enumerate(llm_response["tool_calls"], 1):
             tool_name = call["name"]
             step_name = f"{turn_prefix}tool_{round_num}_{idx}_{tool_name}"
-            result = await _run_tool_step(
-                ctx, step_name, tool_name, json.loads(call["arguments"])
-            )
+            try:
+                tool_args = json.loads(call["arguments"]) if call["arguments"] else {}
+                if not isinstance(tool_args, dict):
+                    raise ValueError("tool arguments must be a JSON object")
+            except (json.JSONDecodeError, ValueError) as exc:
+                logger.warning("[AGENT TURN] Malformed arguments for %s: %s", tool_name, exc)
+                result = {"error": f"Invalid tool arguments: {exc}"}
+            else:
+                result = await _run_tool_step(ctx, step_name, tool_name, tool_args)
             tool_results.append({"tool": tool_name, "result": result})
             input_items.append(
                 {

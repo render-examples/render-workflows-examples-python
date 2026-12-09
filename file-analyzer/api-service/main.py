@@ -10,7 +10,6 @@ on the workflow service via the Render Client SDK (`RenderAsync`):
 - GET  /health             — health check and configuration status
 """
 
-import hashlib
 import logging
 import os
 from typing import Any
@@ -49,10 +48,13 @@ class AnalysisResponse(BaseModel):
     result: Any | None = None
 
 
+MAX_UPLOAD_BYTES = 1_000_000  # 1 MB raw CSV -> ~3 MB parsed JSON (under 4 MB step cap)
+
+
 class StartedRunResponse(BaseModel):
     flow_run_id: str
     status: str
-    idempotency_key: str
+    idempotency_key: str | None = None
     poll_url: str
 
 
@@ -101,7 +103,15 @@ async def read_csv_upload(file: UploadFile) -> str:
             status_code=400,
             detail="Only CSV files are supported. Please upload a .csv file.",
         )
-    raw = await file.read()
+    raw = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(raw) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=(
+                f"CSV file exceeds the {MAX_UPLOAD_BYTES:,}-byte upload limit "
+                "(parsed rows must fit within the 4 MB workflow step payload cap)."
+            ),
+        )
     try:
         return raw.decode("utf-8")
     except UnicodeDecodeError as exc:
@@ -111,11 +121,10 @@ async def read_csv_upload(file: UploadFile) -> str:
         ) from exc
 
 
-def derive_idempotency_key(file_content: str, provided_key: str | None) -> str:
+def normalize_idempotency_key(provided_key: str | None) -> str | None:
     if provided_key and provided_key.strip():
         return provided_key.strip()
-    digest = hashlib.sha256(file_content.encode("utf-8")).hexdigest()[:16]
-    return f"analyze-file:{digest}"
+    return None
 
 
 @app.get("/")
@@ -153,7 +162,7 @@ async def analyze_file(
     file_content = await read_csv_upload(file)
     client = get_client()
     flow_identifier = get_flow_identifier("analyze_file")
-    idempotency_key = derive_idempotency_key(file_content, x_idempotency_key)
+    idempotency_key = normalize_idempotency_key(x_idempotency_key)
 
     logger.info("Running flow %s for %s (key=%s)", flow_identifier, file.filename, idempotency_key)
 
@@ -191,14 +200,14 @@ async def analyze_file_async(
     file_content = await read_csv_upload(file)
     client = get_client()
     flow_identifier = get_flow_identifier("analyze_file")
-    idempotency_key = derive_idempotency_key(file_content, x_idempotency_key)
+    idempotency_key = normalize_idempotency_key(x_idempotency_key)
 
     logger.info("Starting flow %s for %s (key=%s)", flow_identifier, file.filename, idempotency_key)
 
     try:
         if is_local_dev():
             run = await client.workflows.start_task(flow_identifier, [file_content])
-            run_id = run.task_run_id
+            run_id = run.id
             status = "pending"
         else:
             run = await client.workflows.start_flow(
@@ -236,7 +245,7 @@ async def get_run_status(flow_run_id: str):
             flow_run_id=run.id,
             status=status,
             result=run.results[0] if run.results else None,
-            error=run.error,
+            error=run.error if isinstance(run.error, str) else None,
         )
     except ClientError as exc:
         if exc.status_code == 404:

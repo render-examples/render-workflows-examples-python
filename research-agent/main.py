@@ -67,7 +67,7 @@ def synthesize(topic: str, points: list[str], used_fallback: bool) -> dict:
     bullets = "\n".join(f"- {point}" for point in points)
     return {
         "topic": topic,
-        "mode": "model-ready" if has_model_key else "zero-key-demo",
+        "has_model_key": has_model_key,
         "used_fallback": used_fallback,
         "points": points,
         "summary": f'Research brief for "{topic}":\n{bullets}',

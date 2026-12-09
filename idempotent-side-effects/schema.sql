@@ -11,3 +11,6 @@ CREATE TABLE IF NOT EXISTS refund_credits (
     flow_run_id       TEXT,
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Upgrade existing tables created by earlier task-based versions of this example.
+ALTER TABLE refund_credits ADD COLUMN IF NOT EXISTS flow_run_id TEXT;

@@ -77,7 +77,7 @@ research_agent (flow: durable orchestrator)
    | Region | Any |
    | Environment variables | None for zero-key mode (add `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` when upgrading to a live LLM) |
 
-4. Once deployed, trigger a flow run and inspect its recorded steps and attempts with the CLI (2.35.0+ for `flows`, 2.38.0+ for `attempts`):
+4. Once deployed, trigger a flow run and inspect its recorded steps and attempts with the CLI (2.42.0+):
 
    ```bash
    render workflows flows list --workflow <workflow-slug>

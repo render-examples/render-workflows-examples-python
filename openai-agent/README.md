@@ -8,7 +8,7 @@ A customer support agent built on the OpenAI Responses API with the plain `opena
 
 - **Durable agent loop in `@app.flow`**: `agent_turn` and `multi_turn_conversation` checkpoint every `call_llm_with_tools` round and every tool execution via `await ctx.step(...)`
 - **No nested flows**: both flows share `_run_agent_turn(ctx, ...)` with deterministic step prefixes (`turn_1_llm_round_1`, `turn_1_tool_1_1_get_order_status`)
-- **Per-step retry policies**: `call_llm_with_tools` (`API_RETRY`) and read-only tools (`TOOL_RETRY`) retry transient failures; `process_refund` stays at 0 retries and uses an explicit business idempotency key (`refund:<order_id>`) so replays cannot double-refund
+- **Per-step retry policies**: `call_llm_with_tools` (`API_RETRY`) and read-only tools (`TOOL_RETRY`) retry transient failures; `process_refund` stays at 0 retries and passes an explicit business idempotency key (`refund:<order_id>`). The example uses an in-process dictionary for demonstration; in production, back side-effect idempotency with a database unique constraint or payment-provider `Idempotency-Key` header (see [`idempotent-side-effects`](../idempotent-side-effects/)).
 - **Catchable `StepError` handling**: tool failures after retry exhaustion are returned to the model as tool errors instead of crashing the whole conversation
 - **Permanent error filtering**: OpenAI 400/401/403/404/422 errors return as results rather than raising so retries aren't wasted
 
@@ -28,7 +28,7 @@ multi_turn_conversation (@app.flow)
 
 ### Prerequisites
 - Python 3.11+
-- [Render CLI](https://render.com/docs/cli) (v2.37.0+ for local durable flows)
+- [Render CLI](https://render.com/docs/cli) (v2.42.0+ for local durable flows)
 - An [OpenAI API key](https://platform.openai.com/api-keys)
 
 ### Setup and run

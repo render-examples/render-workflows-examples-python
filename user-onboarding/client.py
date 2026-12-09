@@ -66,7 +66,7 @@ for _ in range(10):
         break
     if details.status in ("succeeded", "failed", "canceled"):
         print(json.dumps(details.results[0] if details.results else {"error": details.error}, indent=2))
-        raise SystemExit(0)
+        raise SystemExit(0 if details.status == "succeeded" else 1)
     time.sleep(1)
 
 if should_cancel:

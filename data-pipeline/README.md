@@ -7,7 +7,7 @@ A customer analytics pipeline demonstrating Render Workflows' **Flow + Task hybr
 - **Durable Flow orchestration (`@app.flow`)**: `run_data_pipeline` checkpoints every stage so failures or replays never repeat completed work
 - **Flow → Task parallel fan-out (`ctx.invoke` + `ctx.run`)**: Python flows run one `ctx.*` call at a time, so delegating fan-out to a batch task (`extract_all_sources`) lets `fetch_user_data`, `fetch_transaction_data`, and `fetch_engagement_data` run concurrently via `asyncio.gather` + `ctx.run`
 - **Checkpointed transform & aggregation (`ctx.step`)**: `transform_and_enrich` and `aggregate_insights` run inline with explicit per-step retry policies instead of spawning two task containers per user
-- **Catchable `StepError` handling**: catches exhausted step or invoked-task errors cleanly without losing observability
+- **Catchable `StepError` handling**: catches exhausted step or invoked-task errors cleanly without losing observability (note: catching `StepError` returns `status: "failed"` inside a `succeeded` flow run; re-raise if you want failed-run alerting)
 
 ## Workflow structure
 

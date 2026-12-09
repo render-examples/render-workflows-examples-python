@@ -26,7 +26,7 @@ import urllib.parse
 import urllib.request
 from typing import Literal
 
-from openai import APIConnectionError, APIStatusError, OpenAI
+from openai import APIStatusError, OpenAI
 from pydantic import BaseModel, Field, ValidationError
 from render import FlowContext, Retry, Workflows
 
@@ -275,7 +275,7 @@ def submit_batch(csv_url: str | None = None) -> dict:
                 "cancelling",
             }:
                 logger.info("[SUBMIT] Reusing batch %s (%s)", batch.id, batch.status)
-                return {"batch_id": batch.id, "rows": len(rows), "reused": True}
+                return {"batch_id": batch.id, "rows": len(rows), "reused": True, "job_key": key}
 
         jsonl = "\n".join(request_line(row) for row in rows).encode()
         input_file = client.files.create(
@@ -293,7 +293,7 @@ def submit_batch(csv_url: str | None = None) -> dict:
         raise
 
     logger.info("[SUBMIT] Created batch %s with %d requests", batch.id, len(rows))
-    return {"batch_id": batch.id, "rows": len(rows), "reused": False}
+    return {"batch_id": batch.id, "rows": len(rows), "reused": False, "job_key": key}
 
 
 def check_batch_status(batch_id: str) -> dict:
@@ -308,14 +308,16 @@ def check_batch_status(batch_id: str) -> dict:
         if e.status_code in PERMANENT_ERROR_STATUSES:
             return {"batch_id": batch_id, "error": f"OpenAI error {e.status_code}: {e.message}"}
         raise
-    except APIConnectionError:
-        raise
 
     logger.info("[CHECK] %s: %s %s", batch_id, batch.status, batch.request_counts)
     return batch_summary(batch)
 
 
-def collect_results(batch_id: str, csv_url: str | None = None) -> dict:
+def collect_results(
+    batch_id: str,
+    csv_url: str | None = None,
+    expected_job_key: str | None = None,
+) -> dict:
     """Download output + error files, validate every answer, and join by row ID."""
     client = openai_client()
     if client is None:
@@ -323,6 +325,14 @@ def collect_results(batch_id: str, csv_url: str | None = None) -> dict:
 
     try:
         rows, invalid = split_rows(load_rows(csv_url))
+        if expected_job_key and job_key(rows) != expected_job_key:
+            return {
+                "batch_id": batch_id,
+                "error": (
+                    "Source CSV changed between submit_batch and collect_results "
+                    f"(expected job_key {expected_job_key}, got {job_key(rows)})"
+                ),
+            }
         batch = client.batches.retrieve(batch_id)
         output = client.files.content(batch.output_file_id).text if batch.output_file_id else ""
         errors = client.files.content(batch.error_file_id).text if batch.error_file_id else ""
@@ -436,7 +446,14 @@ async def enrich_csv(ctx: FlowContext, csv_url: str | None = None) -> dict:
             "details": status_result["errors"],
         }
 
-    result = await ctx.step("collect_results", collect_results, batch_id, csv_url, retry=API_RETRY)
+    result = await ctx.step(
+        "collect_results",
+        collect_results,
+        batch_id,
+        csv_url,
+        submitted.get("job_key"),
+        retry=API_RETRY,
+    )
     return {
         **result,
         "checks": check_num + 1,

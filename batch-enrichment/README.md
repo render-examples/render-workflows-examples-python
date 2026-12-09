@@ -25,7 +25,7 @@ enrich_csv (flow: suspends during ctx.sleep, replays finished steps from history
 
 ## How durable sleep replaces polling containers
 
-An OpenAI batch can take anywhere from a few minutes to 24 hours. Without durable sleep, waiting on an external batch job meant holding an idle container open in a `sleep` loop (paying for idle memory and hitting a 24-hour single-attempt timeout ceiling) or abusing task retries as a polling timer (which pollutes retry history and burns retry budget on normal waits).
+An OpenAI batch can take anywhere from a few minutes to 24 hours. Without durable sleep, waiting on an external batch job meant holding one attempt open in a `sleep` loop (hitting a 24-hour single-attempt timeout ceiling) or abusing task retries as a polling timer (which pollutes retry history and burns retry budget on normal waits).
 
 With a durable flow and `await ctx.sleep(poll_interval)`:
 

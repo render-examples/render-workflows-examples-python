@@ -135,6 +135,8 @@ async def onboard_user(
     user_id: str = "usr_1042",
     email: str = "alex@example.com",
     activated_before_nudge: bool = False,
+    first_nudge_delay: str = FIRST_NUDGE_DELAY,
+    second_nudge_delay: str = SECOND_NUDGE_DELAY,
 ) -> dict:
     """Durable multi-step onboarding drip using checkpointed steps and ctx.sleep."""
     logger.info("[ONBOARD] Starting onboarding flow for %s (%s)", user_id, email)
@@ -161,8 +163,8 @@ async def onboard_user(
         emails_sent.append(welcome)
 
         # Durable timer: execution suspends with zero compute cost until the delay elapses.
-        logger.info("[ONBOARD] Sleeping %s before activation check", FIRST_NUDGE_DELAY)
-        await ctx.sleep(FIRST_NUDGE_DELAY)
+        logger.info("[ONBOARD] Sleeping %s before activation check", first_nudge_delay)
+        await ctx.sleep(first_nudge_delay)
 
         activation = await ctx.step(
             "check_activation",
@@ -181,7 +183,7 @@ async def onboard_user(
                 "user_id": user_id,
                 "workspace": workspace,
                 "emails_sent": emails_sent,
-                "delays": {"first_nudge": FIRST_NUDGE_DELAY},
+                "delays": {"first_nudge": first_nudge_delay},
             }
 
         nudge = await ctx.step(
@@ -194,8 +196,8 @@ async def onboard_user(
         )
         emails_sent.append(nudge)
 
-        logger.info("[ONBOARD] Sleeping %s before CS escalation", SECOND_NUDGE_DELAY)
-        await ctx.sleep(SECOND_NUDGE_DELAY)
+        logger.info("[ONBOARD] Sleeping %s before CS escalation", second_nudge_delay)
+        await ctx.sleep(second_nudge_delay)
 
         cs_alert = await ctx.step(
             "notify_cs_team",
@@ -224,8 +226,8 @@ async def onboard_user(
         "emails_sent": emails_sent,
         "cs_alert": cs_alert,
         "delays": {
-            "first_nudge": FIRST_NUDGE_DELAY,
-            "second_nudge": SECOND_NUDGE_DELAY,
+            "first_nudge": first_nudge_delay,
+            "second_nudge": second_nudge_delay,
         },
     }
 

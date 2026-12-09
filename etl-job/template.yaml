@@ -15,7 +15,7 @@ nextSteps:
     command: cd {{dir}}
   - label: Start your local dev server
     command: render workflows dev -- {{startCommand}}
-    hint: Requires Render CLI 2.37.0+ to run durable flows locally without deploying to Render.
+    hint: Requires Render CLI 2.42.0+ to run durable flows locally without deploying to Render.
   - label: List your registered flows (in another terminal)
     command: render workflows flows list --local
   - label: Run the ETL flow locally

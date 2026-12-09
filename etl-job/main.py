@@ -37,11 +37,13 @@ STEP_RETRY = Retry(max_retries=2, wait_duration_ms=500, backoff_scaling=2.0)
 
 
 def extract_csv_data(file_path: str) -> list[dict]:
-    """Extract raw customer rows from a CSV file (falls back to sample data if missing)."""
+    """Extract raw customer rows from a CSV file (falls back to bundled rows only for sample_data.csv)."""
     logger.info("[EXTRACT] Reading CSV file: %s", file_path)
 
     path = Path(file_path)
     if not path.exists():
+        if file_path != "sample_data.csv":
+            raise FileNotFoundError(f"Source CSV file not found: {file_path}")
         logger.warning("[EXTRACT] File %s not found, using built-in sample data", file_path)
         return [
             {"id": "1", "name": "Alice", "email": "alice@example.com", "age": "28", "country": "USA"},

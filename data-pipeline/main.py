@@ -275,6 +275,9 @@ def aggregate_insights(enriched_data: dict) -> dict:
 @app.flow
 async def run_data_pipeline(ctx: FlowContext, user_ids: list[str]) -> dict:
     """Durable data pipeline combining parallel Task extraction with checkpointed Steps."""
+    if not user_ids:
+        return {"status": "failed", "error": "user_ids must contain at least one user ID"}
+
     logger.info("[PIPELINE] Starting data pipeline flow for %d users", len(user_ids))
 
     try:
@@ -305,6 +308,13 @@ async def run_data_pipeline(ctx: FlowContext, user_ids: list[str]) -> dict:
         logger.error("[PIPELINE] Pipeline stage failed: %s", error)
         return {"status": "failed", "error": str(error)}
 
+    if insights.get("success") is False:
+        return {
+            "status": "failed",
+            "error": insights.get("error", "No data to aggregate"),
+            "completed_at": insights["generated_at"],
+        }
+
     return {
         "status": "success",
         "user_count": len(user_ids),
@@ -315,7 +325,7 @@ async def run_data_pipeline(ctx: FlowContext, user_ids: list[str]) -> dict:
                 "engagement": engagement_data["count"],
             },
             "transform": {"enriched_users": enriched_data["count"]},
-            "aggregate": {"insights": insights},
+            "aggregate": {"total_users": insights["total_users"]},
         },
         "insights": insights,
         "completed_at": insights["generated_at"],

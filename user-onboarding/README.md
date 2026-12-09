@@ -10,15 +10,16 @@ A zero-key durable Flow demonstrating multi-day timed waits with `ctx.sleep`:
 
 ## What it shows
 
-- Durable timers via `await ctx.sleep(...)` supporting durations from `"5s"` up to `"30d"`
+- Durable timers via `await ctx.sleep(...)` supporting durations from `"5s"` up to `"30d"` (pass delays as flow arguments in production so changing environment variables mid-sleep cannot affect in-flight replays)
 - Branching on checkpointed state after waking up from a sleep (`activated_before_nudge`)
+- Catchable `StepError` handling (note: catching `StepError` returns `status: "failed"` inside a `succeeded` flow run; re-raise `StepError` if you want failed-run alerting)
 - Business idempotency keys on both side-effect steps (`welcome-email:<user_id>`) and flow start (`onboard-<user_id>`)
 - Client lifecycle control (`client.py`): starting with `start_flow`, deduplicating webhook retries, inspecting `sleeping`/`suspended` status via `get_flow_run`, and canceling a sleeping run with `cancel_flow_run`
 
 ## Prerequisites
 
-- Python 3.10+
-- The [Render CLI](https://render.com/docs/cli) for local development
+- Python 3.11+
+- The [Render CLI](https://render.com/docs/cli) **2.42.0+** (required to run flows with `ctx.sleep` locally)
 
 ## Run locally
 
@@ -31,10 +32,10 @@ In a second terminal, test both paths:
 
 ```bash
 # Full drip (sleeps twice, sends nudge + notifies CS)
-render workflows runs start onboard_user --input '["usr_1042", "alex@example.com", false]'
+render workflows tasks runs start onboard_user --local --input='["usr_1042", "alex@example.com", false]'
 
 # Early activation (wakes after first sleep and exits without nudging)
-render workflows runs start onboard_user --input '["usr_1043", "sam@example.com", true]'
+render workflows tasks runs start onboard_user --local --input='["usr_1043", "sam@example.com", true]'
 ```
 
 You can also run the client script against the local dev server:
