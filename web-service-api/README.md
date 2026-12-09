@@ -113,7 +113,7 @@ Fork this repository. You can deploy the Blueprint from the CLI or Dashboard.
 
 Supply `RENDER_API_KEY` for the web service: a [Render API key](https://render.com/docs/api-keys) created in the same workspace as the workflow. Grant it **Workflows: Read** (to read runs and their results) and **Run workflow tasks: Run** (to start runs), and nothing else. The API starts `<WORKFLOW_SLUG>/build_report`.
 
-If you used `render workflows init` and your project is at the repository root, remove both `rootDir` entries from the Blueprint before pushing your code. Omit `--path` in the CLI or leave **Blueprint Path** at its default in the Dashboard.
+If you copied this example to the root of your own repository, remove both `rootDir` entries from the Blueprint before pushing your code. Omit `--path` in the CLI or leave **Blueprint Path** at its default in the Dashboard.
 
 The API key stays on the web service. Anyone holding it can start and read any task run in the workspace, so never ship it to a browser, a mobile app, or a client script. Clients call your API instead, and the API decides what they may start. To try the deployed API:
 

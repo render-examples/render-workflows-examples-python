@@ -110,7 +110,7 @@ Fork this repository. You can deploy the Blueprint from the CLI or Dashboard.
 
 The database uses the free plan, which expires after 30 days. A workspace can have one free database, so if yours already has one, change the database's `plan` in `render.yaml` before you deploy. See [free Postgres limits](https://render.com/docs/free#free-postgres).
 
-If you used `render workflows init` and your project is at the repository root, remove the `rootDir` entry from the Blueprint before pushing your code. Omit `--path` in the CLI or leave **Blueprint Path** at its default in the Dashboard.
+If you copied this example to the root of your own repository, remove the `rootDir` entry from the Blueprint before pushing your code. Omit `--path` in the CLI or leave **Blueprint Path** at its default in the Dashboard.
 
 Once the first version is ready, seed the table and start a run. `<workflow-slug>` is the workflow's slug, shown on its page in the Dashboard:
 
