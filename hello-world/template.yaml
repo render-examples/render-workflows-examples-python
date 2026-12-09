@@ -3,7 +3,7 @@
 # after scaffolding. You can safely ignore it when using this example directly.
 
 name: Hello World
-description: Minimal Render Workflows starter template
+description: Minimal Render Workflows starter template with durable flows, checkpointed steps, and tasks
 default: true
 
 workflowsRoot: .
@@ -14,12 +14,14 @@ renderStartCommand: python main.py
 nextSteps:
   - label: Enter your project directory
     command: cd {{dir}}
-  - label: Start your local task server
+  - label: Start your local dev server
     command: render workflows dev -- {{startCommand}}
-    hint: This runs your workflow service locally, allowing you to view and run tasks without deploying to Render.
-  - label: Run a task locally (in another terminal)
-    command: "render workflows tasks runs start calculate_square --local --input='{\"a\": 5}'"
-    hint: If you see 25, your tasks are working!
+    hint: Requires Render CLI 2.42.0+ to run flows with ctx.invoke locally. This runs your workflow service locally without deploying to Render.
+  - label: List your registered flows (in another terminal)
+    command: render workflows flows list --local
+  - label: Run the starter flow locally
+    command: "render workflows tasks runs start hello_flow --local --input='[3, 4]'"
+    hint: Look for sum_of_squares 25 in the output. You can also run calculate_square or sum_squares directly as tasks.
   - label: Deploy your workflow service to Render
     hint: |
       To deploy this workflow to Render, first push this code to a remote repository. Then, create a workflow service from your Render Dashboard, connect it to your repository, and provide the following build and start commands:
