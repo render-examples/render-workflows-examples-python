@@ -41,6 +41,7 @@ Render Workflows support both Python and TypeScript. This repo contains Python e
 | [**Claude Agent SDK**](./claude-agent-sdk/) | Support-ticket triage agent with custom tools | Agent SDK inside a task, in-process MCP tools, structured output, fan-out per ticket, retry only the model task | `claude-agent-sdk` |
 | [**AI Chat Turns**](./ai-chat-turns/) | Chat app where each turn is a workflow task | Start a task from a web service, one turn per conversation, idempotency keys, finishing turns after a restart | `openai-agents`, `fastapi`, `psycopg` |
 | [**LLM Evals**](./llm-evals/) | Compare OpenAI and Anthropic models with an LLM judge | Fan-out per model × case, per-provider concurrency cap, structured judge verdicts, scorecard | `openai`, `anthropic` |
+| [**Batch Enrichment**](./batch-enrichment/) | Enrich every row of a CSV through the OpenAI Batch API | Long wait on an external job on `flex`, idempotent submit, results joined back to rows, failed rows reported | `openai`, `pydantic` |
 
 ### 1. Hello World
 
@@ -330,3 +331,16 @@ Compare models on the same dataset: every model answers every support ticket in 
 - Retries on the model-calling tasks only; errors a retry can't fix returned as results
 
 [View LLM Evals Example →](./llm-evals/)
+
+### 26. Batch Enrichment
+
+Enrich every row of a CSV (industry, size bucket, one-line summary) through the OpenAI Batch API, at half the price of normal API calls, and wait for it durably on Render.
+
+- Submit, wait and collect as separate tasks with their own retry policies
+- A 24-hour wait on the `flex` plan that sleeps between status checks
+- An idempotent submit: a retry or rerun reuses the batch instead of paying twice
+- Every answer validated and joined back to its row, with failed rows reported
+
+The README compares the sleep loop with "retry until done", with numbers measured on Render.
+
+[View Batch Enrichment Example →](./batch-enrichment/)
