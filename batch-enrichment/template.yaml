@@ -3,7 +3,7 @@
 # after scaffolding. You can safely ignore it when using this example directly.
 
 name: Batch Enrichment
-description: Enrich every row of a CSV through the OpenAI Batch API, with a long durable wait on the flex plan
+description: Enrich every row of a CSV through the OpenAI Batch API using a durable flow and ctx.sleep
 
 workflowsRoot: .
 
@@ -15,13 +15,13 @@ nextSteps:
     command: cd {{dir}}
   - label: Add your OpenAI API key
     command: cp .env.example .env
-    hint: Then set OPENAI_API_KEY in .env. The local task server loads .env when it starts, so do this first.
-  - label: Start your local task server
+    hint: Then set OPENAI_API_KEY in .env. The local dev server loads .env when it starts, so do this first.
+  - label: Start your local dev server
     command: render workflows dev -- {{startCommand}}
-    hint: This runs your workflow service locally, allowing you to view and run tasks without deploying to Render.
+    hint: Requires Render CLI 2.42.0+ to run flows with ctx.sleep locally.
   - label: Enrich the bundled companies.csv (in another terminal)
     command: "render workflows tasks runs start enrich_csv --local --input='[]'"
-    hint: This submits one OpenAI batch for the 12 sample rows, waits for it (often a few minutes, up to 24 hours), and returns the enriched rows plus the rows that failed.
+    hint: Submits one OpenAI batch for the 12 sample rows, durably sleeps between status checks with ctx.sleep, and returns the enriched rows plus failed rows.
   - label: Deploy your workflow service to Render
     hint: |
       To deploy this workflow to Render, first push this code to a remote repository. Then, create a workflow service from your Render Dashboard, connect it to your repository, and provide the following build and start commands:
