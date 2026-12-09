@@ -13,6 +13,8 @@ Run an agent built with the [OpenAI Agents SDK](https://openai.github.io/openai-
 
 The SDK runs the agent loop (model calls, tool calls, and handoffs) inside a single task run. For an agent loop where every model call and tool call is its own checkpointed step inside a durable flow, see [openai-agent](../openai-agent/).
 
+> **Why a Task (not a Flow)?** Because the OpenAI Agents SDK owns its internal tool/handoff loop, running each ticket as a standalone `@app.task` lets `triage_batch` fan out tickets in parallel with clean per-ticket retries.
+
 ## Task tree
 
 ```

@@ -15,6 +15,8 @@ Run an agent built with the [Claude Agent SDK](https://code.claude.com/docs/en/a
 
 The SDK runs the agent loop (model calls and tool calls) inside a single task run. For an agent loop where every model call and tool call is its own checkpointed step inside a durable flow, see [openai-agent](../openai-agent/).
 
+> **Why a Task (not a Flow)?** Because the Claude Agent SDK manages its own agent subprocess and tool loop, wrapping each ticket in a standalone `@app.task` provides isolated temporary directories and parallel batch fan-out.
+
 ## Task tree
 
 ```

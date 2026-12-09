@@ -11,6 +11,8 @@ Price an option by simulating tens of millions of price paths with numpy, split 
 - Safe retries: the chunk task is pure and deterministic, so a retry recomputes exactly the same numbers
 - A measured comparison, on Render, of one `flex` run against the fan-out
 
+> **Why a Task (not a Flow)?** Monte Carlo simulation is pure CPU-bound map-reduce fanned out across dedicated `8c-32g` task compute plans, with no multi-stage state or external waits requiring Flow checkpoints.
+
 ## The scenario
 
 An **Asian call option** pays `max(average price − strike, 0)` at maturity, where the average is taken over every trading day. Unlike a plain (European) call, it has no closed-form price, so banks price it by simulating many possible price paths and averaging the payoffs. More paths give a tighter answer: the error shrinks with the square root of the path count, so 100x the paths buys 10x the precision.
