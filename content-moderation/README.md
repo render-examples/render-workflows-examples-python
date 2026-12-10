@@ -56,6 +56,8 @@ cp .env.example .env
 # Edit .env and set OPENAI_API_KEY.
 ```
 
+If `OPENAI_API_KEY` is missing, the batch run fails before it starts a child task. Set the key and restart the local task server before submitting the batch again.
+
 The rest of `.env` is optional:
 
 | Variable | Default | Meaning |
