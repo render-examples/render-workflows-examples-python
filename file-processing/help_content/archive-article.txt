@@ -1,0 +1,2 @@
+Archive an article
+Select Archive from the article menu to take it out of the public library.

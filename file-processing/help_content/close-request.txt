@@ -1,0 +1,2 @@
+Close a resolved request
+Open the request and mark it resolved after checking the reply.

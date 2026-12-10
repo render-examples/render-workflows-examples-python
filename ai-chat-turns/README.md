@@ -11,6 +11,8 @@ A chat app where each turn of a conversation runs as a Render Workflows task: a 
 - Finishing interrupted turns after the API restarts, for example during a deploy
 - Returning errors a retry can't fix as results instead of raising
 
+> **Why a Task (not a Flow)?** Each user message dispatches a single self-contained agent turn (`run_turn`) backed by Postgres conversation state, so a standalone Task gives minimal latency and straightforward 202 dispatch. For multi-step or multi-turn orchestration inside one durable run, see [openai-agent](../openai-agent/).
+
 ## How a turn works
 
 ```
@@ -83,31 +85,18 @@ Sending the same `client_message_id` again returns the stored message instead of
 
 ## Deploy to Render
 
-Create three resources in the Render Dashboard, all in the same region:
+The [Blueprint](render.yaml) creates the chat API, workflow, and Postgres database and connects both services to the database. The example API accepts messages without authentication. Use a test workspace and sample messages.
 
-1. **Postgres**: **New > Postgres**. Copy its **Internal Database URL**.
-2. **Workflow service**: **New > Workflow**, connected to your repository.
+Fork this repository. You can deploy the Blueprint from the CLI or Dashboard.
 
-   | Field | Value |
-   |---|---|
-   | Language | Python |
-   | Root Directory | `ai-chat-turns` (leave empty if this folder is the repository root) |
-   | Build Command | `pip install -r requirements.txt` |
-   | Start Command | `python workflow.py` |
-   | Environment variables | `DATABASE_URL` (internal URL), `OPENAI_API_KEY`, optionally `OPENAI_MODEL` |
+- **CLI** (early access, v2.35.0 or later). Replace `YOUR_FORK_URL` with your fork's Git URL and run `render ea blueprints create --repo YOUR_FORK_URL --path ai-chat-turns/render.yaml`. Review the plan, fill in the [secret values](https://render.com/docs/infrastructure-as-code#providing-secret-values), and run the approval command in the output.
+- **Dashboard**. Select **New > Blueprint**, connect your fork, and set **Blueprint Path** to `ai-chat-turns/render.yaml`. Enter the keys, review the three resources, and select **Deploy Blueprint**.
 
-3. **Web service**: **New > Web Service**, same repository.
+Supply `OPENAI_API_KEY` for the workflow and `RENDER_API_KEY` for the web service. The Render key needs **Workflows: Read** and **Run workflow tasks: Run** permissions.
 
-   | Field | Value |
-   |---|---|
-   | Language | Python |
-   | Root Directory | `ai-chat-turns` |
-   | Build Command | `pip install -r requirements.txt` |
-   | Start Command | `uvicorn api:app --host 0.0.0.0 --port $PORT` |
-   | Health Check Path | `/healthz` |
-   | Environment variables | `DATABASE_URL` (internal URL), `RENDER_API_KEY`, `WORKFLOW_SLUG` (the workflow service's slug) |
+If you copy the contents of `ai-chat-turns/` to the root of your own repository, remove both `rootDir` entries from the Blueprint before pushing your code. Omit `--path` in the CLI or leave **Blueprint Path** at its default in the Dashboard.
 
-Task runs reach the database over the private network, like your other services in the same region. Then chat against the web service:
+Once the API is live, run the chat client against it:
 
 ```bash
 API_URL=https://your-web-service.onrender.com python chat.py

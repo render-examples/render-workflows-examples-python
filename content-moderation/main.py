@@ -154,7 +154,7 @@ async def moderate_post(ctx: TaskContext, post: dict) -> dict:
     result = {"post_id": post_id}
 
     if not os.getenv("OPENAI_API_KEY"):
-        return {**result, "error": "OPENAI_API_KEY is not set"}
+        raise RuntimeError("OPENAI_API_KEY is not set")
     text, image_url = post.get("text"), post.get("image_url")
     if not text and not image_url:
         return {**result, "error": "Post has no text or image_url"}
@@ -206,7 +206,7 @@ async def write_review_note(ctx: TaskContext, post: dict, reasons: list[dict]) -
     """Write a short note that helps a human reviewer decide on a flagged post."""
     post_id = post.get("id", "unknown")
     if not os.getenv("OPENAI_API_KEY"):
-        return {"post_id": post_id, "error": "OPENAI_API_KEY is not set"}
+        raise RuntimeError("OPENAI_API_KEY is not set")
 
     flagged = ", ".join(f"{r['category']} {r['score']} (from {'/'.join(r['inputs'])})" for r in reasons)
     lines = [f"Post text: {post.get('text') or '(none)'}"]
@@ -245,7 +245,7 @@ async def moderate_posts(ctx: TaskContext, posts: list[dict]) -> dict:
 
     # Without a key every post would fail the same way, so stop here.
     if not os.getenv("OPENAI_API_KEY"):
-        return {"model": MODERATION_MODEL, "error": "OPENAI_API_KEY is not set"}
+        raise RuntimeError("OPENAI_API_KEY is not set")
 
     limit = asyncio.Semaphore(MAX_CONCURRENT_POSTS)
 

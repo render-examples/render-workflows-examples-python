@@ -10,6 +10,8 @@ Check many web pages with headless Chromium: one task run per URL records the HT
 - Returning errors a retry can't fix (bad URL, unknown host, bad certificate) as results instead of raising
 - Returning only small outputs (a 320 px JPEG thumbnail per page), because results are stored with the run
 
+> **Why a Task (not a Flow)?** Checking many URLs in headless Chromium is a parallel fan-out batch where each URL runs in its own isolated browser task with independent retries.
+
 ## Task tree
 
 ```

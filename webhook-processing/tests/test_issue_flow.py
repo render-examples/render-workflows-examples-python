@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import json
 import os
@@ -39,7 +40,7 @@ def attempt(journal, steps, attempt_number):
         "attempt": attempt_number, "history": {"steps": steps},
     })
     with DurableFlowContext(journal, inputs) as ctx:
-        return summarize_issue.func(ctx, *ARGS)
+        return asyncio.run(summarize_issue.func(ctx, *ARGS))
 
 
 class ReplayTest(unittest.TestCase):

@@ -10,9 +10,9 @@ def processing_time() -> str:
 
 
 @app.flow
-def summarize_issue(ctx: FlowContext, repo: str, issue: int, action: str) -> dict:
+async def summarize_issue(ctx: FlowContext, repo: str, issue: int, action: str) -> dict:
     # Preserve the time we first processed this delivery if the flow replays.
-    processed_at = ctx.step("record-processing-time", processing_time)
+    processed_at = await ctx.step("record-processing-time", processing_time)
     return {"summary": f"{repo}#{issue} {action}", "processed_at": processed_at}
 
 

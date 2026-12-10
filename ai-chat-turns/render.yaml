@@ -1,0 +1,43 @@
+services:
+  - type: workflow
+    name: ai-chat-turns-py
+    runtime: python
+    region: oregon
+    rootDir: ai-chat-turns
+    buildCommand: pip install -r requirements.txt
+    startCommand: python workflow.py
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: ai-chat-turns-py-db
+          property: connectionString
+      - key: OPENAI_API_KEY
+        sync: false
+
+  - type: web
+    name: ai-chat-turns-py-api
+    runtime: python
+    plan: free
+    region: oregon
+    rootDir: ai-chat-turns
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn api:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /healthz
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: ai-chat-turns-py-db
+          property: connectionString
+      - key: WORKFLOW_SLUG
+        fromService:
+          type: workflow
+          name: ai-chat-turns-py
+          property: slug
+      - key: RENDER_API_KEY
+        sync: false
+
+databases:
+  - name: ai-chat-turns-py-db
+    plan: free
+    region: oregon
+    ipAllowList: []

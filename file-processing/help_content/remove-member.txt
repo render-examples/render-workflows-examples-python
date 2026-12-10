@@ -1,0 +1,2 @@
+Remove a member
+Open the member menu and select Remove access.

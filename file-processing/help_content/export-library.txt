@@ -1,0 +1,2 @@
+Export your article library
+Select Export in the library and download the JSON file.

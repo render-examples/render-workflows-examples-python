@@ -11,6 +11,8 @@ Read the text out of many scanned PDFs with [Tesseract](https://github.com/tesse
 - Fanning out in chunks with `ctx.run` and `asyncio.gather`, without failing the batch on one document
 - Triggering the tasks from another service with the Render SDK client
 
+> **Why a Task (not a Flow)?** OCR is a CPU-heavy, container-isolated workload fanned out across many documents in parallel on dedicated `2c-4g` task plans. If a multi-step Flow needs OCR as one stage, call it via `ctx.invoke`.
+
 ## Task tree
 
 ```
