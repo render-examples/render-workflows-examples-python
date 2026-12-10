@@ -11,6 +11,8 @@ A chat app where each turn of a conversation runs as a Render Workflows task: a 
 - Finishing interrupted turns after the API restarts, for example during a deploy
 - Returning errors a retry can't fix as results instead of raising
 
+> **Why a Task (not a Flow)?** Each user message dispatches a single self-contained agent turn (`run_turn`) backed by Postgres conversation state, so a standalone Task gives minimal latency and straightforward 202 dispatch. For multi-step or multi-turn orchestration inside one durable run, see [openai-agent](../openai-agent/).
+
 ## How a turn works
 
 ```
@@ -92,7 +94,7 @@ Fork this repository. You can deploy the Blueprint from the CLI or Dashboard.
 
 Supply `OPENAI_API_KEY` for the workflow and `RENDER_API_KEY` for the web service. The Render key needs **Workflows: Read** and **Run workflow tasks: Run** permissions.
 
-If you used `render workflows init` and your project is at the repository root, remove both `rootDir` entries from the Blueprint before pushing your code. Omit `--path` in the CLI or leave **Blueprint Path** at its default in the Dashboard.
+If you copy the contents of `ai-chat-turns/` to the root of your own repository, remove both `rootDir` entries from the Blueprint before pushing your code. Omit `--path` in the CLI or leave **Blueprint Path** at its default in the Dashboard.
 
 Once the API is live, run the chat client against it:
 

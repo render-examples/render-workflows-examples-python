@@ -3,7 +3,7 @@
 # after scaffolding. You can safely ignore it when using this example directly.
 
 name: File Processing
-description: Parallel multi-format file parsing and consolidated reporting
+description: Import CSV FAQs, JSON articles, and text guides into one help center collection
 
 workflowsRoot: .
 
@@ -16,9 +16,9 @@ nextSteps:
   - label: Start your local task server
     command: render workflows dev -- {{startCommand}}
     hint: This runs your workflow service locally, allowing you to view and run tasks without deploying to Render.
-  - label: Process a batch of files locally (in another terminal)
-    command: "render workflows tasks runs start process_file_batch --local --input='[\"sample_files/sales_data.csv\", \"sample_files/config.json\", \"sample_files/report.txt\"]'"
-    hint: This processes the three included sample files in parallel and returns an analysis for each.
+  - label: Import the help center files (in another terminal)
+    command: render workflows start import_help_center --local --input-file quickstart.json
+    hint: This imports 15 documents. Use large-batch.json to run one child task for each of 24 files.
   - label: Deploy your workflow service to Render
     hint: |
       To deploy this workflow to Render, first push this code to a remote repository. Then, create a workflow service from your Render Dashboard, connect it to your repository, and provide the following build and start commands:

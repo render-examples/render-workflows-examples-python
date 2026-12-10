@@ -1,0 +1,18 @@
+[
+  {
+    "title": "Password reset links",
+    "content": "Request a fresh link if the one in your email has expired."
+  },
+  {
+    "title": "Workspace roles",
+    "content": "Owners manage billing and members. Editors can publish articles."
+  },
+  {
+    "title": "Reviewing a draft",
+    "content": "Open the preview and check the article before publishing."
+  },
+  {
+    "title": "Article visibility",
+    "content": "Set an article to public to include it in the help center."
+  }
+]

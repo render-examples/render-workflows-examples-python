@@ -1,0 +1,30 @@
+projects:
+  - name: file-analyzer-py
+    environments:
+      - name: development
+        services:
+          - type: workflow
+            name: file-analyzer-workflows-py
+            runtime: python
+            region: oregon
+            rootDir: file-analyzer/workflow-service
+            buildCommand: pip install -r requirements.txt
+            startCommand: python main.py
+
+          - type: web
+            name: file-analyzer-api-py
+            runtime: python
+            plan: free
+            region: oregon
+            rootDir: file-analyzer/api-service
+            buildCommand: pip install -r requirements.txt
+            startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+            healthCheckPath: /health
+            envVars:
+              - key: WORKFLOW_SERVICE_SLUG
+                fromService:
+                  type: workflow
+                  name: file-analyzer-workflows-py
+                  property: slug
+              - key: RENDER_API_KEY
+                sync: false

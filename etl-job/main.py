@@ -1,338 +1,246 @@
 """
-ETL Job Workflow Example
+ETL Job Flow Example
 
-This example demonstrates a complete ETL (Extract, Transform, Load) pipeline using
-Render Workflows. It showcases:
-- Data extraction from CSV files
-- Data validation and transformation
-- Error handling and data quality checks
-- Batch processing patterns
-- Aggregation and reporting
+This example demonstrates a durable 3-stage ETL (Extract, Transform, Load)
+pipeline using Render Workflows Flows and Steps. It showcases:
+- Checkpointed inline steps (`ctx.step`) for Extract, Transform, and Load
+- Per-step `Retry` policies (retries only the failing stage without re-extracting)
+- Catchable `StepError` handling so a load failure preserves earlier stage metrics
+- Zero external dependencies with bundled `sample_data.csv`
 
 Use Case: Process customer signup data, validate records, compute statistics
 """
 
 import csv
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
-from render import Retry, TaskContext, Workflows
+from render import FlowContext, Retry, Workflows
+from render.workflows import StepError
 
-# Configure logging
 logging.basicConfig(
     level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
 )
 logger = logging.getLogger(__name__)
 
-# Initialize Workflows app with defaults
-app = Workflows(
-    default_retry=Retry(max_retries=3, wait_duration_ms=1000, backoff_scaling=1.5),
-    default_timeout=300,
-)
+app = Workflows()
+
+# Inline steps default to 0 retries; configure explicit retries for I/O or flaky stages.
+STEP_RETRY = Retry(max_retries=2, wait_duration_ms=500, backoff_scaling=2.0)
 
 
 # ============================================================================
-# EXTRACT Tasks
+# Plain step functions (run inline in the flow's process via ctx.step)
 # ============================================================================
 
-@app.task
-def extract_csv_data(ctx: TaskContext, file_path: str) -> list[dict]:
-    """
-    Extract data from a CSV file.
 
-    This task reads a CSV file and returns records as a list of dictionaries.
-    Includes retry logic for handling temporary file system issues.
+def extract_csv_data(file_path: str) -> list[dict]:
+    """Extract raw customer rows from a CSV file (falls back to bundled rows only for sample_data.csv)."""
+    logger.info("[EXTRACT] Reading CSV file: %s", file_path)
 
-    Args:
-        file_path: Path to the CSV file
+    path = Path(file_path)
+    if not path.exists():
+        if file_path != "sample_data.csv":
+            raise FileNotFoundError(f"Source CSV file not found: {file_path}")
+        logger.warning("[EXTRACT] File %s not found, using built-in sample data", file_path)
+        return [
+            {"id": "1", "name": "Alice", "email": "alice@example.com", "age": "28", "country": "USA"},
+            {"id": "2", "name": "Bob", "email": "bob@example.com", "age": "34", "country": "Canada"},
+            {"id": "3", "name": "Charlie", "email": "invalid-email", "age": "invalid", "country": "UK"},
+        ]
 
-    Returns:
-        List of dictionaries representing CSV rows
-    """
-    logger.info(f"[EXTRACT] Reading CSV file: {file_path}")
+    with open(path, "r", encoding="utf-8") as csvfile:
+        records = list(csv.DictReader(csvfile))
 
-    try:
-        path = Path(file_path)
-        if not path.exists():
-            logger.warning("[EXTRACT] File not found, using sample data")
-            # In production, this would read from cloud storage or database
-            return [
-                {"id": "1", "name": "Alice", "email": "alice@example.com", "age": "28", "country": "USA"},
-                {"id": "2", "name": "Bob", "email": "bob@example.com", "age": "34", "country": "Canada"},
-                {"id": "3", "name": "Charlie", "email": "invalid-email", "age": "invalid", "country": "UK"},
-            ]
-
-        records = []
-        with open(path, 'r', encoding='utf-8') as csvfile:
-            reader = csv.DictReader(csvfile)
-            records = list(reader)
-
-        logger.info(f"[EXTRACT] Successfully extracted {len(records)} records")
-        return records
-
-    except Exception as e:
-        logger.error(f"[EXTRACT] Failed to read CSV file: {e}")
-        raise
+    logger.info("[EXTRACT] Successfully extracted %d records", len(records))
+    return records
 
 
-# ============================================================================
-# TRANSFORM Tasks
-# ============================================================================
+def validate_record(record: dict) -> dict:
+    """Validate and normalize a single customer signup record."""
+    errors: list[str] = []
+    warnings: list[str] = []
 
-@app.task
-def validate_record(ctx: TaskContext, record: dict) -> dict:
-    """
-    Validate and clean a single data record.
-
-    Performs data quality checks:
-    - Email format validation
-    - Age range validation
-    - Required field checks
-
-    Args:
-        record: Dictionary containing record data
-
-    Returns:
-        Dictionary with validation results and cleaned data
-    """
-    logger.info(f"[TRANSFORM] Validating record ID: {record.get('id', 'unknown')}")
-
-    errors = []
-    warnings = []
-
-    # Validate required fields
-    if not record.get('name'):
+    if not record.get("name"):
         errors.append("Missing name")
-    if not record.get('email'):
+    if not record.get("email"):
         errors.append("Missing email")
 
-    # Validate email format
-    email = record.get('email', '')
-    if email and '@' not in email:
+    email = record.get("email", "")
+    if email and "@" not in email:
         errors.append("Invalid email format")
 
-    # Validate age
+    age: int | None
     try:
-        age = int(record.get('age', 0))
+        age = int(record.get("age", 0))
         if age < 0 or age > 120:
             errors.append(f"Invalid age: {age}")
+            age = None
     except (ValueError, TypeError):
         errors.append(f"Age must be a number: {record.get('age')}")
         age = None
 
-    # Clean and normalize data
-    cleaned_record = {
-        'id': record.get('id'),
-        'name': record.get('name', '').strip(),
-        'email': email.lower().strip() if email else None,
-        'age': age,
-        'country': record.get('country', '').strip(),
-        'is_valid': len(errors) == 0,
-        'errors': errors,
-        'warnings': warnings
+    return {
+        "id": record.get("id"),
+        "name": record.get("name", "").strip(),
+        "email": email.lower().strip() if email else None,
+        "age": age,
+        "country": record.get("country", "").strip(),
+        "is_valid": len(errors) == 0,
+        "errors": errors,
+        "warnings": warnings,
     }
 
-    status = "✓ VALID" if cleaned_record['is_valid'] else "✗ INVALID"
-    logger.info(f"[TRANSFORM] Record {record.get('id')}: {status}")
-    if errors:
-        logger.warning(f"[TRANSFORM] Errors: {', '.join(errors)}")
 
-    return cleaned_record
+def transform_batch(records: list[dict]) -> dict:
+    """Validate and partition a batch of extracted records in-process."""
+    logger.info("[TRANSFORM] Validating %d records", len(records))
 
+    valid_records: list[dict] = []
+    invalid_records: list[dict] = []
 
-@app.task
-async def transform_batch(ctx: TaskContext, records: list[dict]) -> dict:
-    """
-    Transform a batch of records by validating each one.
-
-    This demonstrates subtask execution in a loop, processing multiple
-    records individually while maintaining error tracking.
-
-    Args:
-        records: List of raw records to validate
-
-    Returns:
-        Dictionary containing valid records, invalid records, and statistics
-    """
-    logger.info(f"[TRANSFORM] Starting batch transformation of {len(records)} records")
-
-    valid_records = []
-    invalid_records = []
-
-    # Process each record through validation subtask
-    # KEY PATTERN: Calling subtasks in a loop
-    for i, record in enumerate(records, 1):
-        logger.info(f"[TRANSFORM] Processing record {i}/{len(records)}")
-        # SUBTASK CALL: ctx.run runs validate_record on its own compute for each record
-        validated = await ctx.run(validate_record, record)
-
-        if validated['is_valid']:
+    for record in records:
+        validated = validate_record(record)
+        if validated["is_valid"]:
             valid_records.append(validated)
         else:
             invalid_records.append(validated)
 
     result = {
-        'valid_records': valid_records,
-        'invalid_records': invalid_records,
-        'total_processed': len(records),
-        'valid_count': len(valid_records),
-        'invalid_count': len(invalid_records),
-        'success_rate': len(valid_records) / len(records) if records else 0
+        "valid_records": valid_records,
+        "invalid_records": invalid_records,
+        "total_processed": len(records),
+        "valid_count": len(valid_records),
+        "invalid_count": len(invalid_records),
+        "success_rate": len(valid_records) / len(records) if records else 0.0,
     }
 
-    logger.info(f"[TRANSFORM] Batch complete: {result['valid_count']} valid, "
-                f"{result['invalid_count']} invalid")
-
+    logger.info(
+        "[TRANSFORM] Complete: %d valid, %d invalid",
+        result["valid_count"],
+        result["invalid_count"],
+    )
     return result
 
 
-# ============================================================================
-# LOAD Tasks
-# ============================================================================
+def compute_statistics(
+    valid_records: list[dict],
+    simulate_load_failure: bool = False,
+) -> dict:
+    """Aggregate validated records into summary statistics.
 
-@app.task
-def compute_statistics(ctx: TaskContext, valid_records: list[dict]) -> dict:
+    Pass simulate_load_failure=True to observe per-step retries exhausting and
+    the flow catching StepError without re-running extract or transform.
     """
-    Compute statistical insights from validated records.
+    logger.info("[LOAD] Computing statistics for %d records", len(valid_records))
 
-    Aggregates data to produce:
-    - Country distribution
-    - Age statistics
-    - Data quality metrics
+    if simulate_load_failure:
+        raise RuntimeError("Simulated destination outage during load_statistics")
 
-    Args:
-        valid_records: List of validated records
-
-    Returns:
-        Dictionary containing computed statistics
-    """
-    logger.info(f"[LOAD] Computing statistics for {len(valid_records)} records")
-
+    timestamp = datetime.now(timezone.utc).isoformat()
     if not valid_records:
         logger.warning("[LOAD] No valid records to analyze")
         return {
-            'total_records': 0,
-            'country_distribution': {},
-            'age_stats': {}
+            "total_records": 0,
+            "country_distribution": {},
+            "age_stats": {},
+            "timestamp": timestamp,
         }
 
-    # Country distribution
-    country_counts = {}
+    country_counts: dict[str, int] = {}
     for record in valid_records:
-        country = record.get('country', 'Unknown')
+        country = record.get("country") or "Unknown"
         country_counts[country] = country_counts.get(country, 0) + 1
 
-    # Age statistics
-    ages = [r['age'] for r in valid_records if r.get('age') is not None]
-    age_stats = {}
+    ages = [r["age"] for r in valid_records if r.get("age") is not None]
+    age_stats: dict = {}
     if ages:
         age_stats = {
-            'min': min(ages),
-            'max': max(ages),
-            'average': sum(ages) / len(ages),
-            'count': len(ages)
+            "min": min(ages),
+            "max": max(ages),
+            "average": round(sum(ages) / len(ages), 2),
+            "count": len(ages),
         }
 
     statistics = {
-        'total_records': len(valid_records),
-        'country_distribution': country_counts,
-        'age_stats': age_stats,
-        'timestamp': datetime.now().isoformat()
+        "total_records": len(valid_records),
+        "country_distribution": country_counts,
+        "age_stats": age_stats,
+        "timestamp": timestamp,
     }
 
-    logger.info("[LOAD] Statistics computed successfully")
-    logger.info(f"[LOAD] Countries: {list(country_counts.keys())}")
-    if age_stats:
-        logger.info(f"[LOAD] Age range: {age_stats['min']}-{age_stats['max']}")
-
+    logger.info("[LOAD] Statistics computed: %d records across %d countries", len(valid_records), len(country_counts))
     return statistics
 
 
 # ============================================================================
-# MAIN ETL Pipeline
+# Durable ETL Flow
 # ============================================================================
 
-@app.task
-async def run_etl_pipeline(ctx: TaskContext, source_file: str) -> dict:
+
+@app.flow
+async def run_etl_pipeline(
+    ctx: FlowContext,
+    source_file: str = "sample_data.csv",
+    simulate_load_failure: bool = False,
+) -> dict:
+    """Durable 3-stage ETL pipeline: extract -> transform -> load.
+
+    Each stage runs inside `ctx.step` so completed stages are checkpointed.
+    If `load_statistics` fails and retries (or the worker crashes mid-run),
+    `extract_csv` and `transform_records` return their recorded outputs instead
+    of running again.
     """
-    Complete ETL pipeline orchestrating extract, transform, and load operations.
+    logger.info("[PIPELINE] Starting ETL flow for %s", source_file)
 
-    Pipeline stages:
-    1. Extract: Read data from CSV file
-    2. Transform: Validate and clean records
-    3. Load: Compute statistics and prepare for storage
+    # Stage 1: Extract
+    raw_records = await ctx.step(
+        "extract_csv", extract_csv_data, source_file, retry=STEP_RETRY
+    )
 
-    This demonstrates a full workflow with multiple subtask calls and
-    comprehensive error handling.
+    # Stage 2: Transform (validates all records in-process as one checkpointed step)
+    transform_result = await ctx.step(
+        "transform_records", transform_batch, raw_records, retry=STEP_RETRY
+    )
 
-    Args:
-        source_file: Path to source CSV file
+    extract_summary = {
+        "records_extracted": len(raw_records),
+        "source": source_file,
+    }
+    transform_summary = {
+        "valid_count": transform_result["valid_count"],
+        "invalid_count": transform_result["invalid_count"],
+        "success_rate": transform_result["success_rate"],
+        "invalid_records": transform_result["invalid_records"],
+    }
 
-    Returns:
-        Dictionary containing pipeline results and statistics
-    """
-    logger.info("=" * 80)
-    logger.info("[PIPELINE] Starting ETL Pipeline")
-    logger.info(f"[PIPELINE] Source: {source_file}")
-    logger.info("=" * 80)
-
+    # Stage 3: Load (with catchable StepError handling if retries exhaust)
     try:
-        # Stage 1: Extract
-        logger.info("[PIPELINE] Stage 1/3: EXTRACT")
-        # SUBTASK CALL: Extract data from CSV
-        raw_records = await ctx.run(extract_csv_data, source_file)
-        logger.info(f"[PIPELINE] Extracted {len(raw_records)} records")
-
-        # Stage 2: Transform
-        logger.info("[PIPELINE] Stage 2/3: TRANSFORM")
-        # SUBTASK CALL: Transform calls validate_record for each record
-        transform_result = await ctx.run(transform_batch, raw_records)
-        logger.info(f"[PIPELINE] Transformation complete: "
-                   f"{transform_result['success_rate']:.1%} success rate")
-
-        # Stage 3: Load (compute statistics)
-        logger.info("[PIPELINE] Stage 3/3: LOAD")
-        # SUBTASK CALL: Compute final statistics
-        statistics = await ctx.run(compute_statistics, transform_result['valid_records'])
-        logger.info("[PIPELINE] Statistics computed")
-
-        # Build final result
-        pipeline_result = {
-            'status': 'success',
-            'extract': {
-                'records_extracted': len(raw_records),
-                'source': source_file
-            },
-            'transform': {
-                'valid_count': transform_result['valid_count'],
-                'invalid_count': transform_result['invalid_count'],
-                'success_rate': transform_result['success_rate'],
-                'invalid_records': transform_result['invalid_records']
-            },
-            'load': {
-                'statistics': statistics
-            },
-            'completed_at': datetime.now().isoformat()
-        }
-
-        logger.info("=" * 80)
-        logger.info("[PIPELINE] ETL Pipeline Complete!")
-        logger.info(f"[PIPELINE] Processed: {len(raw_records)} records")
-        logger.info(f"[PIPELINE] Valid: {transform_result['valid_count']} records")
-        logger.info(f"[PIPELINE] Invalid: {transform_result['invalid_count']} records")
-        logger.info("=" * 80)
-
-        return pipeline_result
-
-    except Exception as e:
-        logger.error(f"[PIPELINE] ETL Pipeline failed: {e}")
+        statistics = await ctx.step(
+            "load_statistics",
+            compute_statistics,
+            transform_result["valid_records"],
+            simulate_load_failure,
+            retry=STEP_RETRY,
+        )
+    except StepError as error:
+        logger.error("[PIPELINE] load_statistics failed after retries: %s", error)
         return {
-            'status': 'failed',
-            'error': str(e),
-            'failed_at': datetime.now().isoformat()
+            "status": "load_failed",
+            "error": str(error),
+            "extract": extract_summary,
+            "transform": transform_summary,
         }
+
+    return {
+        "status": "success",
+        "extract": extract_summary,
+        "transform": transform_summary,
+        "load": {"statistics": statistics},
+        "completed_at": statistics["timestamp"],
+    }
 
 
 if __name__ == "__main__":

@@ -257,7 +257,7 @@ def finish_backfill(flow_run_id: str) -> dict:
 
 
 @app.flow(timeout_seconds=2 * 60 * 60)
-def backfill_orders(
+async def backfill_orders(
     ctx: FlowContext,
     chunk_size: int = 5000,
     resume_from: str | None = None,
@@ -279,7 +279,7 @@ def backfill_orders(
     # Flow code must be deterministic: it makes the same ctx.step calls in the
     # same order on every replay. All I/O happens inside steps.
     run_id = ctx.metadata.flow_run_id
-    plan = ctx.step("plan", plan_backfill, run_id, chunk_size, resume_from, retry=DB_RETRY)
+    plan = await ctx.step("plan", plan_backfill, run_id, chunk_size, resume_from, retry=DB_RETRY)
     if "error" in plan:
         return plan
 
@@ -294,7 +294,7 @@ def backfill_orders(
     while True:
         # On a replay, finished chunks return their recorded result here
         # without touching the database.
-        result = ctx.step(
+        result = await ctx.step(
             f"chunk-{chunk}",
             backfill_chunk,
             run_id,
@@ -316,7 +316,7 @@ def backfill_orders(
         if result["scanned"] < chunk_size:
             break  # a short chunk is the last one
 
-    return ctx.step("finish", finish_backfill, run_id, retry=DB_RETRY)
+    return await ctx.step("finish", finish_backfill, run_id, retry=DB_RETRY)
 
 
 # ============================================================================

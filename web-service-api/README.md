@@ -11,6 +11,8 @@ The smallest correct way to put a web service in front of a workflow: a FastAPI 
 - Keeping `RENDER_API_KEY` on the server, with the web service as the only caller of the workflow
 - A task that needs no API keys: it builds a sales report from a bundled dataset and retries if an attempt fails
 
+> **Why a Task (not a Flow)?** This is the minimal two-service pattern for triggering a single standalone background job via `start_task`. For a two-service Web API triggering a multi-stage durable Flow (`start_flow` / `run_flow`), see [file-analyzer](../file-analyzer/).
+
 ## How it works
 
 ```
@@ -102,31 +104,16 @@ The local task server doesn't apply idempotency keys: sending the same `Idempote
 
 ## Deploy to Render
 
-Create two services in the Render Dashboard, connected to your repository:
+The [Blueprint](render.yaml) creates the API web service and the workflow, and passes the workflow's slug to the API as `WORKFLOW_SLUG`. The Blueprint puts both in a `web-service-api-py` project, in its `development` environment.
 
-1. **Workflow service**: **New > Workflow**.
+Fork this repository. You can deploy the Blueprint from the CLI or Dashboard.
 
-   | Field | Value |
-   |---|---|
-   | Language | Python |
-   | Root Directory | `web-service-api` (leave empty if this folder is the repository root) |
-   | Build Command | `pip install -r requirements.txt` |
-   | Start Command | `python workflow.py` |
+- **CLI** (early access, v2.35.0 or later). Replace `YOUR_FORK_URL` with your fork's Git URL and run `render ea blueprints create --repo YOUR_FORK_URL --path web-service-api/render.yaml`. Review the plan, fill in the [secret values](https://render.com/docs/infrastructure-as-code#providing-secret-values), and run the approval command in the output.
+- **Dashboard**. Select **New > Blueprint**, connect your fork, and set **Blueprint Path** to `web-service-api/render.yaml`. Enter the key, review the two services, and select **Deploy Blueprint**.
 
-   No environment variables are needed. Note the service's slug, shown on its page.
+Supply `RENDER_API_KEY` for the web service: a [Render API key](https://render.com/docs/api-keys) created in the same workspace as the workflow. Grant it **Workflows: Read** (to read runs and their results) and **Run workflow tasks: Run** (to start runs), and nothing else. The API starts `<WORKFLOW_SLUG>/build_report`.
 
-2. **Web service**: **New > Web Service**.
-
-   | Field | Value |
-   |---|---|
-   | Language | Python |
-   | Root Directory | `web-service-api` |
-   | Build Command | `pip install -r requirements.txt` |
-   | Start Command | `uvicorn api:app --host 0.0.0.0 --port $PORT` |
-   | Health Check Path | `/healthz` |
-   | Environment variables | `RENDER_API_KEY`, `WORKFLOW_SLUG` |
-
-`RENDER_API_KEY` is a [Render API key](https://render.com/docs/api-keys) created in the same workspace as the workflow service. Grant it **Workflows: Read** (to read runs and their results) and **Run workflow tasks: Run** (to start runs), and nothing else. `WORKFLOW_SLUG` is the workflow service's slug; the API starts `<WORKFLOW_SLUG>/build_report`.
+If you copied this example to the root of your own repository, remove both `rootDir` entries from the Blueprint before pushing your code. Omit `--path` in the CLI or leave **Blueprint Path** at its default in the Dashboard.
 
 The API key stays on the web service. Anyone holding it can start and read any task run in the workspace, so never ship it to a browser, a mobile app, or a client script. Clients call your API instead, and the API decides what they may start. To try the deployed API:
 

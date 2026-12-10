@@ -1,11 +1,14 @@
 """
-Send a recorded voice message to the pipeline and save the spoken reply.
+Send a recorded voice message to the handle_voice_message flow and save the spoken reply.
 
-Requires RENDER_API_KEY. Set WORKFLOW_SLUG to your workflow service's slug
-(it defaults to voice-pipeline).
+Local dev server (no RENDER_API_KEY needed):
+    RENDER_USE_LOCAL_DEV=true python client.py
+    RENDER_USE_LOCAL_DEV=true python client.py my-message.wav
 
-    python client.py                     # sends sample-call.mp3, writes reply.mp3
-    python client.py my-message.wav      # any format the transcription model reads
+Deployed Render Workflow (requires RENDER_API_KEY):
+    export RENDER_API_KEY=your-render-api-key
+    export WORKFLOW_SLUG=voice-pipeline
+    python client.py
 """
 
 import base64
@@ -14,12 +17,13 @@ import pathlib
 import sys
 
 from render import Render
+from render.client.errors import FlowRunError, TaskRunError
 
 SLUG = os.getenv("WORKFLOW_SLUG", "voice-pipeline")
 
-# Audio travels base64-encoded inside the task arguments, which Render caps
-# at 4 MB in total. main.py rejects anything bigger than this, so check first.
-MAX_AUDIO_BYTES = 2_500_000
+# Audio travels base64-encoded inside the flow arguments. main.py rejects
+# anything bigger than this, so check first.
+MAX_AUDIO_BYTES = 2_000_000
 
 here = pathlib.Path(__file__).parent
 audio_path = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else here / "sample-call.mp3"
@@ -27,19 +31,23 @@ audio = audio_path.read_bytes()
 if len(audio) > MAX_AUDIO_BYTES:
     raise SystemExit(f"{audio_path} is {len(audio)} bytes; the limit is {MAX_AUDIO_BYTES}")
 
-# Render() reads RENDER_API_KEY from the environment.
+flow_input = [base64.b64encode(audio).decode(), audio_path.suffix.lstrip(".").lower()]
+
+# Render() reads RENDER_API_KEY from the environment when targeting Render.
 render = Render()
 
-# Task input is a list of the task's arguments. run_task waits for the run to
-# finish and returns its details.
-run = render.workflows.run_task(
-    f"{SLUG}/handle_voice_message",
-    [base64.b64encode(audio).decode(), audio_path.suffix.lstrip(".").lower()],
-)
-if run.status != "completed":
-    raise SystemExit(f"Run {run.id} ended as {run.status}: {run.error}")
+if os.environ.get("RENDER_USE_LOCAL_DEV") == "true":
+    # The local dev server accepts flow runs through the task-run endpoint.
+    try:
+        run = render.workflows.run_task("handle_voice_message", flow_input)
+    except TaskRunError as error:
+        raise SystemExit(f"Local run failed: {error}") from error
+else:
+    try:
+        run = render.workflows.run_flow(f"{SLUG}/handle_voice_message", flow_input)
+    except FlowRunError as error:
+        raise SystemExit(f"Flow run failed: {error}") from error
 
-# results is a list holding the task's return value.
 result = run.results[0]
 if "error" in result:
     raise SystemExit(f"Failed at {result['stage']}: {result['error']}")

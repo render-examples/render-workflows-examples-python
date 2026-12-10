@@ -13,6 +13,8 @@ Run a batch of untrusted jobs in parallel from a workflow, each in its own [Rend
 
 Each job is a Python script and an input CSV, passed in as task input. The workflow service never runs the job's code itself. Sandboxes are in public beta.
 
+> **Why a Task (not a Flow)?** Each untrusted job is an independent, isolated sandbox execution fanned out in parallel via `ctx.run` with a concurrency cap — ideal for Tasks rather than sequential Flow steps.
+
 ## Task tree
 
 ```
