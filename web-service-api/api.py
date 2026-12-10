@@ -16,6 +16,7 @@ import os
 import re
 from contextlib import asynccontextmanager
 from typing import Annotated
+from urllib.parse import quote
 
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -93,12 +94,34 @@ async def create_job(
     return {"run_id": run.id}
 
 
+async def is_report_task(task_id: str) -> bool:
+    # A run contains the task ID for the version that started it.
+    http = render.client.internal.get_async_httpx_client()
+    response = await http.get(f"tasks/{quote(task_id, safe='')}")
+    response.raise_for_status()
+    task = response.json()
+    if task["name"] != "build_report":
+        return False
+    if os.getenv("RENDER_LOCAL_DEV_URL") or os.getenv("RENDER_USE_LOCAL_DEV") in (
+        "1", "t", "T", "true", "TRUE", "True",
+    ):
+        # The local task server serves one workflow and omits the workflow ID.
+        return True
+    workflow_id = task.get("workflowId")
+    if not workflow_id:
+        return False
+    response = await http.get(f"workflows/{quote(workflow_id, safe='')}")
+    response.raise_for_status()
+    return response.json()["slug"] == SLUG
+
+
 @app.get("/jobs/{run_id}")
 async def get_job(run_id: str):
     if not RUN_ID.fullmatch(run_id):
         raise HTTPException(status_code=404, detail="No such job")
     try:
         details = await render.workflows.get_task_run(run_id)
+        report_run = await is_report_task(details.task_id)
     except ClientError as e:
         # Render answers 400 for a run ID it doesn't know.
         if e.status_code in (400, 404):
@@ -108,6 +131,9 @@ async def get_job(run_id: str):
     except Exception:
         logger.exception(f"[API] Couldn't read {run_id}")
         raise HTTPException(status_code=502, detail="Couldn't read the job. Try again.")
+
+    if not report_run:
+        raise HTTPException(status_code=404, detail="No such job")
 
     job = {"run_id": details.id, "status": str(details.status)}
     if details.status == "completed":
