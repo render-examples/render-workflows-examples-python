@@ -1,15 +1,4 @@
-"""
-File Analyzer Workflow Service (Durable Flow)
-
-Defines the `analyze_file` Flow for analyzing uploaded CSV files:
-1. `parse_csv_data`        — parse CSV text into structured rows and columns
-2. `calculate_statistics`  — compute min/max/avg/sum for numeric columns
-3. `identify_trends`       — compute frequency distributions for categorical columns
-4. `generate_insights`     — combine statistics and trends into a summary report
-
-Each stage runs as a checkpointed `ctx.step` with explicit retries so a failure
-or worker restart resumes from the last completed stage instead of reparsing.
-"""
+"""Analyze CSV rows in one step and build insights from the checkpointed summary."""
 
 import csv
 import io
@@ -18,7 +7,6 @@ import logging
 from datetime import datetime, timezone
 
 from render import FlowContext, Retry, Workflows
-from render.workflows import StepError
 
 logging.basicConfig(
     level=logging.INFO,
@@ -29,7 +17,7 @@ logger = logging.getLogger(__name__)
 app = Workflows(default_timeout=300)
 
 STEP_RETRY = Retry(max_retries=2, wait_duration_ms=1000, backoff_scaling=1.5)
-MAX_PARSED_BYTES = 3_500_000  # Keep checkpointed JSON well under Render's 4 MB step cap
+MAX_REPORT_BYTES = 3_500_000  # Leave room for the SDK envelope.
 
 
 def _now_iso() -> str:
@@ -60,24 +48,6 @@ def parse_csv_data(file_content: str) -> dict:
             "row_count": len(rows),
             "parsed_at": _now_iso(),
         }
-        serialized_bytes = len(json.dumps(result).encode("utf-8"))
-        if serialized_bytes > MAX_PARSED_BYTES:
-            logger.warning(
-                "[PARSE] Parsed JSON payload (%d bytes) exceeds %d-byte limit",
-                serialized_bytes,
-                MAX_PARSED_BYTES,
-            )
-            return {
-                "success": False,
-                "error": (
-                    f"Parsed CSV payload ({serialized_bytes:,} bytes) exceeds the "
-                    f"{MAX_PARSED_BYTES:,}-byte step limit. Upload larger files to object "
-                    "storage and pass a reference or summarize columns instead of rows."
-                ),
-                "rows": [],
-                "columns": columns,
-                "row_count": len(rows),
-            }
         logger.info("[PARSE] Successfully parsed %d rows with %d columns", len(rows), len(columns))
         return result
     except Exception as exc:
@@ -218,48 +188,40 @@ def generate_insights(stats: dict, trends: dict, metadata: dict) -> dict:
     }
 
 
-@app.flow
-async def analyze_file(ctx: FlowContext, file_content: str) -> dict:
-    """Durable 4-stage CSV analysis flow with checkpointed steps."""
-    logger.info("[ANALYZE_FILE] Starting durable file analysis flow")
+def bounded_report(report: dict) -> dict:
+    if len(json.dumps(report).encode("utf-8")) > MAX_REPORT_BYTES:
+        return {"success": False, "error": "Analysis report is too large. Upload fewer columns or rows."}
+    return report
 
-    try:
-        parsed_data = await ctx.step("parse_csv_data", parse_csv_data, file_content, retry=STEP_RETRY)
-        if not parsed_data["success"]:
-            logger.error("[ANALYZE_FILE] Failed to parse CSV data")
-            return {
-                "success": False,
-                "error": "Failed to parse CSV data",
-                "details": parsed_data.get("error"),
-            }
 
-        stats = await ctx.step("calculate_statistics", calculate_statistics, parsed_data, retry=STEP_RETRY)
-        trends = await ctx.step("identify_trends", identify_trends, parsed_data, retry=STEP_RETRY)
-        insights = await ctx.step(
-            "generate_insights",
-            generate_insights,
-            stats,
-            trends,
-            parsed_data,
-            retry=STEP_RETRY,
-        )
-    except StepError as error:
-        logger.error("[ANALYZE_FILE] Analysis stage failed: %s", error)
-        return {"success": False, "error": str(error)}
-
-    logger.info("[ANALYZE_FILE] Analysis flow completed successfully")
-    return {
+def summarize_csv(file_content: str) -> dict:
+    parsed = parse_csv_data(file_content)
+    if not parsed["success"]:
+        return {"success": False, "error": parsed["error"]}
+    return bounded_report({
         "success": True,
-        "flow_run_id": ctx.metadata.flow_run_id,
-        "file_metadata": {
-            "row_count": parsed_data["row_count"],
-            "columns": parsed_data["columns"],
-        },
-        "statistics": stats,
-        "trends": trends,
+        "file_metadata": {"row_count": parsed["row_count"], "columns": parsed["columns"]},
+        "statistics": calculate_statistics(parsed),
+        "trends": identify_trends(parsed),
+    })
+
+
+def build_report(summary: dict, flow_run_id: str) -> dict:
+    insights = generate_insights(summary["statistics"], summary["trends"], summary["file_metadata"])
+    return bounded_report({
+        **summary,
+        "flow_run_id": flow_run_id,
         "insights": insights,
         "completed_at": insights["generated_at"],
-    }
+    })
+
+
+@app.flow
+async def analyze_file(ctx: FlowContext, file_content: str) -> dict:
+    summary = await ctx.step("summarize_csv", summarize_csv, file_content, retry=STEP_RETRY)
+    if not summary["success"]:
+        return summary
+    return await ctx.step("build_report", build_report, summary, ctx.metadata.flow_run_id, retry=STEP_RETRY)
 
 
 if __name__ == "__main__":

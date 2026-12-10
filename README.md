@@ -37,7 +37,7 @@ Render Workflows provides two complementary primitives:
 | [**Idempotent Side Effects**](./idempotent-side-effects/) | `Flow` | Retry an LLM step or crash mid-flow without repeating a refund credit | `@app.flow` with separate `ctx.step` stages, business idempotency keys, Postgres `ON CONFLICT DO NOTHING`, injected post-write failure | `openai`, `psycopg` |
 | [**Batch Enrichment**](./batch-enrichment/) | `Flow` | Enrich every row of a CSV through the OpenAI Batch API | Durable flow with `ctx.sleep` between status checks, idempotent submit, validated results joined by row ID | `openai`, `pydantic` |
 | [**Postgres Backfill**](./postgres-backfill/) | `Flow` | Fill a new column across a large Postgres table, resumably | Flows with one checkpointed step per chunk, per-step retries, idempotent keyset writes, resume after a failed run | `psycopg` |
-| [**File Analyzer**](./file-analyzer/) | `Flow` | Two-service FastAPI gateway triggering a durable CSV analysis Flow | Web API → Flow Client SDK (`run_flow`, `start_flow`, `get_flow_run`), `render.yaml` Blueprint, 4 checkpointed `ctx.step` stages | `fastapi`, `uvicorn` |
+| [**File Analyzer**](./file-analyzer/) | `Flow` | Two-service FastAPI gateway triggering a durable CSV analysis Flow | Web API → Flow Client SDK (`run_flow`, `start_flow`, `get_flow_run`), `render.yaml` Blueprint, 2 checkpointed `ctx.step` stages | `fastapi`, `uvicorn` |
 | [**Data Pipeline**](./data-pipeline/) | `Flow + Task` | Multi-source customer analytics hybrid Flow + Task pipeline | `@app.flow` + `ctx.invoke` to parallel `ctx.run` extraction task, checkpointed `ctx.step` transform & aggregate | None |
 | [**File Processing**](./file-processing/) | `Task` | Import help center documents from CSV, JSON, and text files | Parallel fan-out with `ctx.run` + `asyncio.gather()`, multi-format handling, aggregation | None |
 | [**OpenAI Agents SDK**](./openai-agents-sdk/) | `Task` | Support-ticket triage agent with handoffs | Agents SDK inside a task, fan-out per ticket, typed results, retry only the model task | `openai-agents` |
@@ -112,7 +112,7 @@ Hybrid Flow + Task customer analytics pipeline — combines a durable `@app.flow
 Two-service Web API + durable Flow architecture — a FastAPI gateway triggers the `analyze_file` Flow remotely via `RenderAsync` (`run_flow`, `start_flow`, `get_flow_run`), deployed together with a `render.yaml` Blueprint.
 
 - Two-service architecture: Workflow service (`@app.flow`) + API service (`RenderAsync` Client SDK)
-- 4 checkpointed `ctx.step` stages: `parse_csv_data` → `calculate_statistics` → `identify_trends` → `generate_insights`
+- 2 checkpointed `ctx.step` stages: `summarize_csv` → `build_report`
 - Sync (`POST /analyze`) and async 202 + poll (`POST /analyze/async`, `GET /runs/{flow_run_id}`) endpoints with idempotency keys
 - `render.yaml` Blueprint deploying both services and auto-wiring `WORKFLOW_SERVICE_SLUG`
 

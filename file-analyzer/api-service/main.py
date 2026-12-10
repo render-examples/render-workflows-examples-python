@@ -48,7 +48,7 @@ class AnalysisResponse(BaseModel):
     result: Any | None = None
 
 
-MAX_UPLOAD_BYTES = 1_000_000  # 1 MB raw CSV -> ~3 MB parsed JSON (under 4 MB step cap)
+MAX_UPLOAD_BYTES = 1_000_000
 
 
 class StartedRunResponse(BaseModel):
@@ -107,10 +107,7 @@ async def read_csv_upload(file: UploadFile) -> str:
     if len(raw) > MAX_UPLOAD_BYTES:
         raise HTTPException(
             status_code=413,
-            detail=(
-                f"CSV file exceeds the {MAX_UPLOAD_BYTES:,}-byte upload limit "
-                "(parsed rows must fit within the 4 MB workflow step payload cap)."
-            ),
+            detail=f"CSV file exceeds the {MAX_UPLOAD_BYTES:,}-byte upload limit.",
         )
     try:
         return raw.decode("utf-8")
@@ -177,11 +174,16 @@ async def analyze_file(
             )
 
         status = run.status.value if hasattr(run.status, "value") else str(run.status)
+        result = run.results[0] if run.results else None
+        if not isinstance(result, dict) or "success" not in result:
+            raise HTTPException(status_code=502, detail="Workflow returned no analysis report")
+        if not result["success"]:
+            raise HTTPException(status_code=422, detail=result["error"])
         return AnalysisResponse(
             flow_run_id=run.id,
             status=status,
             message=f"File '{file.filename}' analyzed successfully",
-            result=run.results[0] if run.results else None,
+            result=result,
         )
     except (FlowRunError, TaskRunError) as exc:
         logger.error("Flow run failed: %s", exc)

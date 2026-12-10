@@ -15,20 +15,18 @@ API Service (api-service/ — FastAPI + RenderAsync Client SDK)
   ▼
 Workflow Service (workflow-service/ — @app.flow)
   └── analyze_file
-        ├── ctx.step("parse_csv_data")
-        ├── ctx.step("calculate_statistics")
-        ├── ctx.step("identify_trends")
-        └── ctx.step("generate_insights")
+        ├── ctx.step("summarize_csv")
+        └── ctx.step("build_report")
 ```
 
 ## What it shows
 
-- **Durable multi-stage Flow (`workflow-service/main.py`)**: `analyze_file` runs four checkpointed `ctx.step` stages with explicit retries (`STEP_RETRY`) and catchable `StepError` handling.
+- **Durable multi-stage Flow (`workflow-service/main.py`)**: `analyze_file` runs two steps in sequence. `summarize_csv` parses rows in memory and checkpoints column summaries. `build_report` adds insights and returns the report.
 - **Web API → Flow Client SDK (`api-service/main.py`)**:
   - `POST /analyze` calls `client.workflows.run_flow(...)` (passing an optional `X-Idempotency-Key` header) and returns `flow_run_id` + results.
   - `POST /analyze/async` calls `client.workflows.start_flow(...)` and returns `202 Accepted` with `flow_run_id` and `poll_url`.
   - `GET /runs/{flow_run_id}` calls `client.workflows.get_flow_run(...)` to inspect run status and results.
-  - Uploads are capped at **1 MB** (`413 Payload Too Large`) so parsed JSON rows stay under the 4 MB step payload cap; for larger files, upload to object storage and pass a URL or key instead of raw CSV text.
+  - Uploads are capped at 1,000,000 bytes (HTTP 413). The synchronous endpoint returns HTTP 422 for a header-only CSV or a report too large to checkpoint.
 - **Blueprint deployment (`render.yaml`)**: Provisions both the `workflow` service and the `web` service, automatically wiring `WORKFLOW_SERVICE_SLUG` from the workflow service.
 
 Compare with [web-service-api](../web-service-api/) for a minimal two-service API backed by a standalone Task (`start_task`).
@@ -36,7 +34,7 @@ Compare with [web-service-api](../web-service-api/) for a minimal two-service AP
 ## Prerequisites
 
 - Python 3.10+
-- The [Render CLI](https://render.com/docs/cli) **2.42.0+** for local development
+- The [Render CLI](https://render.com/docs/cli) **2.37.0+** for local development
 
 ## Run locally
 
@@ -45,7 +43,7 @@ Compare with [web-service-api](../web-service-api/) for a minimal two-service AP
 ```bash
 cd workflow-service
 pip install -r requirements.txt
-render workflows dev -- python main.py
+render workflows dev --port 8212 -- python main.py
 ```
 
 ### 2. Start the API Service
@@ -55,7 +53,8 @@ In a second terminal:
 ```bash
 cd api-service
 pip install -r requirements.txt
-RENDER_USE_LOCAL_DEV=true uvicorn main:app --reload --port 8000
+cp .env.example .env
+uvicorn main:app --env-file .env --port 8000
 ```
 
 ### 3. Upload a sample CSV
