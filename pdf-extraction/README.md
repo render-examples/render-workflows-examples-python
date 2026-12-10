@@ -83,7 +83,7 @@ render workflows tasks runs start extract_document --local \
   --input='[{"document_id": "acm-55017", "source": "invoices/acm-55017.pdf"}]'
 ```
 
-Try `invoices/harbor-statement-oct.pdf` to see missing fields come back as exceptions. `source` can also be an `https://` URL, such as a presigned object storage URL.
+Try `invoices/harbor-statement-oct.pdf` to see missing fields come back as exceptions. `source` also accepts trusted HTTPS URLs when you set `PDF_ALLOWED_HOSTS` to a comma-separated list of exact public storage hostnames you control. The task checks the original URL and every redirect, allows only the standard HTTPS port, and returns a permanent `source_not_allowed` exception for a blocked destination. With the list empty, use a bundled file.
 
 ### Save results to a local Postgres
 
