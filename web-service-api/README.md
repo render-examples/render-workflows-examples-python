@@ -35,6 +35,8 @@ client ──GET /jobs/trn-…─────────▶ API service
 
 `api.py` is the web service, `workflow.py` is the workflow service, and `report.py` and `sales.json` are shared. Both services deploy from this one folder. The API stores nothing: Render keeps each run's status and result, so the run ID is all a client needs.
 
+The status endpoint checks the run’s task and, on Render, its workflow before returning any status, error, or report. It returns `404` for runs outside this report task.
+
 ## Prerequisites
 
 - Python 3.11+
@@ -154,7 +156,7 @@ For a run ID it doesn't know, Render answers `400 Bad Request`, so `get_task_run
 
 - **Results stay on Render for 30 days.** Render keeps each run's arguments and return value for 30 days. After that, the API has nothing to return. If clients need results longer, have the API (or the task) write them to your own database. [`ai-chat-turns`](../ai-chat-turns) shows that pattern with Postgres. See [state retention](https://render.com/docs/workflows-limits#state-retention).
 - **Idempotency keys last 24 hours and ignore the body.** Within 24 hours of the first run, the same key returns that run, even if the request asks for a different region or quarter. After 24 hours, the same key starts a new run. Generate a new key for every distinct job. See [idempotency keys](https://render.com/docs/workflows-running#idempotency-keys).
-- **The API reads any run its key can read.** Render API key permissions apply to a whole workspace, not to one workflow, so `GET /jobs/{run_id}` returns any task run in the workspace, not only `build_report` runs. Run IDs are random and the API only hands out its own, but if clients mustn't see each other's jobs, add authentication and record which run belongs to whom, as `ai-chat-turns` does.
+- **Clients can read another caller’s report if they know its run ID.** For private reports, authenticate each caller, save their user ID alongside the run ID, and check ownership on GET.
 - **A retry reruns the whole task.** `build_report` only reads, so its two retries are safe. A task that writes needs to be idempotent before it retries. See [retries](https://render.com/docs/workflows-defining-tasks#retry-settings).
 - **Timeouts apply per attempt.** `timeout_seconds=60` bounds each attempt of `build_report`, and a retry gets a fresh 60 seconds.
 - **Arguments are capped at 4 MB.** Pass IDs or small values like the region and quarter here, not large payloads. See [limits](https://render.com/docs/workflows-limits).
