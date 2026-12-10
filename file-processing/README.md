@@ -42,7 +42,7 @@ The larger manifest imports 38 documents from 24 files. Look for child runs with
 
 Place UTF-8 files in [help_content/](./help_content/) and pass their filenames as a JSON array, as in [quickstart.json](./quickstart.json). Use the CSV header `question,answer`, a JSON array of objects with `title` and `content`, or a text guide with its title on the first line and body below. An invalid file contributes one entry to `errors`. The other files can still contribute documents. Repeating the import returns a fresh collection.
 
-See the [import tasks](./help_center.py) for the format readers and the parallel batch. The older `process_file_batch` task still accepts the analysis fixtures in [sample_files/](./sample_files/).
+See [main.py](./main.py) for the format readers, the per-file import task, and the parallel batch task.
 
 ## Deploy to Render
 
