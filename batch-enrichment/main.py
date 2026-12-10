@@ -419,6 +419,8 @@ def collect_results(
 # ============================================================================
 
 
+# Each execution attempt gets 30 minutes. Time suspended in ctx.sleep is excluded,
+# and the flow resumes with a fresh timeout for its next attempt.
 @app.flow(timeout_seconds=1800)
 async def enrich_csv(ctx: FlowContext, csv_url: str | None = None) -> dict:
     """Submit the CSV as a batch, wait with durable ctx.sleep, and return enriched rows."""
