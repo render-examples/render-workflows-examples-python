@@ -15,11 +15,11 @@ import asyncio
 import logging
 import os
 import re
-import urllib.error
-import urllib.request
 from datetime import date
+from http.client import HTTPSConnection, InvalidURL
 from io import BytesIO
 from pathlib import Path
+from urllib.parse import urljoin, urlsplit
 
 from openai import APIStatusError, AsyncOpenAI
 from pydantic import BaseModel, Field, ValidationError
@@ -43,6 +43,7 @@ MAX_MODEL_ATTEMPTS = int(os.getenv("EXTRACTION_MAX_ATTEMPTS", "3"))
 # Refuse to download more than this. Large files belong in object storage,
 # passed to the task as a URL.
 MAX_PDF_BYTES = 20 * 1024 * 1024
+MAX_REDIRECTS = 5
 
 # OpenAI errors that mean the request itself is wrong: unknown model, bad key,
 # invalid input. A retry can't fix them, so the task returns them as a result.
@@ -128,22 +129,54 @@ class PermanentError(Exception):
 
 
 def _download(url: str) -> bytes:
-    try:
-        with urllib.request.urlopen(url, timeout=30) as response:
-            data = response.read(MAX_PDF_BYTES + 1)
-    except urllib.error.HTTPError as e:
-        # 408 and 429 can pass on their own, and so can 5xx: raise so the task retries.
-        if 400 <= e.code < 500 and e.code not in (408, 429):
-            raise PermanentError("fetch_failed", f"GET {url} returned {e.code}") from e
-        raise
-    if len(data) > MAX_PDF_BYTES:
-        raise PermanentError("too_large", f"{url} is larger than {MAX_PDF_BYTES} bytes")
-    return data
+    hosts = {h.strip().lower() for h in os.getenv("PDF_ALLOWED_HOSTS", "").split(",") if h.strip()}
+    for hop in range(MAX_REDIRECTS + 1):
+        try:
+            parts = urlsplit(url)
+            host = parts.hostname
+            if (parts.scheme != "https" or not host or host not in hosts
+                    or parts.netloc.lower() not in (host, f"{host}:443")):
+                raise PermanentError("source_not_allowed", "Use HTTPS on a host listed in PDF_ALLOWED_HOSTS")
+        except ValueError as exc:
+            raise PermanentError("source_not_allowed", "Invalid PDF source URL") from exc
+
+        # Connect only to the checked hostname. Handle redirects here so each
+        # destination goes through the same check before any request is sent.
+        conn = HTTPSConnection(host, timeout=30)
+        try:
+            target = parts.path or "/"
+            if parts.query:
+                target += "?" + parts.query
+            try:
+                conn.request("GET", target)
+            except (InvalidURL, UnicodeEncodeError) as exc:
+                raise PermanentError("source_not_allowed", "Invalid PDF source URL") from exc
+            with conn.getresponse() as response:
+                status = response.status
+                if status in (301, 302, 303, 307, 308):
+                    location = response.getheader("Location")
+                    if not location or hop == MAX_REDIRECTS:
+                        raise PermanentError("fetch_failed", "Missing redirect destination or too many redirects")
+                    try:
+                        url = urljoin(url, location)
+                    except ValueError as exc:
+                        raise PermanentError("source_not_allowed", "Invalid PDF redirect URL") from exc
+                    continue
+                if not 200 <= status < 300:
+                    if status in (408, 429) or status >= 500:
+                        raise OSError(f"PDF host returned HTTP {status}")
+                    raise PermanentError("fetch_failed", f"PDF host returned HTTP {status}")
+                data = response.read(MAX_PDF_BYTES + 1)
+                if len(data) > MAX_PDF_BYTES:
+                    raise PermanentError("too_large", f"PDF exceeds {MAX_PDF_BYTES} bytes")
+                return data
+        finally:
+            conn.close()
 
 
 async def load_pdf(source: str) -> bytes:
     """Fetch the PDF a document reference points to."""
-    if source.startswith(("https://", "http://")):
+    if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", source):
         return await asyncio.to_thread(_download, source)
 
     path = (BASE_DIR / source).resolve()
@@ -342,7 +375,7 @@ async def extract_invoice(client: AsyncOpenAI, document_id: str, pages: list[str
 async def extract_document(ctx: TaskContext, doc_ref: dict) -> dict:
     """Extract invoice fields from one text-layer PDF.
 
-    doc_ref is {"document_id": ..., "source": ...}, where source is an http(s)
+    doc_ref is {"document_id": ..., "source": ...}, where source is an allowlisted HTTPS
     URL or a path inside this folder. Pass references, not file contents:
     a task run's arguments are capped at 4 MB.
     """
@@ -359,14 +392,14 @@ async def extract_document(ctx: TaskContext, doc_ref: dict) -> dict:
             "exceptions": [exception(code, None, message)],
         }
 
-    if not document_id or not source:
+    if not document_id or not isinstance(source, str) or not source:
         return failed("bad_input", "The input needs a document_id and a source")
 
     api_key = os.getenv("OPENAI_API_KEY")
     if not api_key:
         return failed("config_error", "OPENAI_API_KEY is not set")
 
-    logger.info(f"[EXTRACT] {document_id}: reading {source}")
+    logger.info(f"[EXTRACT] {document_id}: reading PDF")
     try:
         pages = read_pages(await load_pdf(source))
     except PermanentError as e:
