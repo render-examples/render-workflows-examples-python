@@ -1,4 +1,4 @@
 render==1.14.0
 anthropic==2.14.0
-openai==3.60.0
+openai==3.65.0
 pydantic==2.14.4
